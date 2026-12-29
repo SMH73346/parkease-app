@@ -6,7 +6,22 @@ on:
   workflow_dispatch:
 
 jobs:
+  server-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Run the server tests
+        run: |
+          pip install flask pytest
+          python -m pytest -q server
+
   build:
+    needs: server-tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,7 +66,9 @@ jobs:
           ./gradlew assembleRelease --no-daemon
 
       - name: Name the APK by version
-        run: cp android/app/build/outputs/apk/release/app-release.apk "SMH-ParkEase-1.2.0-build${{ github.run_number }}.apk"
+        run: |
+          VER=$(grep -oP 'versionName "\K[^"]+' android/app/build.gradle)
+          cp android/app/build/outputs/apk/release/app-release.apk "SMH-ParkEase-${VER}-build${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
