@@ -247,14 +247,24 @@ function passFrom(text) {
   return { id: String(text).trim().toUpperCase(), sig: '' };
 }
 
+// Monthly pass: check it, then give the car a free bay so the bay counts stay right.
 async function showMonthly(id, sig) {
   try {
-    const { pass: p } = await api(`/api/passes/${encodeURIComponent(id)}/scan`, { method: 'POST', body: { sig } });
-    sheet(`<div class="center" style="color:${p.valid ? 'var(--green)' : 'var(--red)'}">${ico(p.valid ? 'checkCircle' : 'alert', 44)}</div>
+    const url = `/api/passes/${encodeURIComponent(id)}/scan`;
+    const { pass: p } = await api(url, { method: 'POST', body: { sig } });
+    const free = p.valid ? (await api('/api/lots/' + encodeURIComponent(p.lotId))).lot.stalls.filter(s => s.state === 'available') : [];
+    const el = sheet(`<div class="center" style="color:${p.valid ? 'var(--green)' : 'var(--red)'}">${ico(p.valid ? 'checkCircle' : 'alert', 44)}</div>
       <h2 class="center">${p.valid ? 'Valid monthly pass' : 'Monthly pass expired'}</h2>
       <div class="mt">${kv([['Driver', esc(p.userName || '')], ['Parking', esc(p.lotName)], ['Car', esc(p.plate)], ['Valid until', when(p.end)], ['Used', `${p.uses} times`]])}</div>
-      <p class="sm mt center">${p.valid ? 'Check the plate, then let the car in. Any free bay.' : 'Do not let this car in on this pass.'}</p>
+      ${p.valid ? (free.length ? `<label class="field mt"><span>Bay for this car</span><select class="input" data-bay>${free.map(s => `<option>${esc(s.num)}</option>`).join('')}</select></label>
+        <p class="sm mt">Check the plate, then let the car in.</p><button class="btn green block mt" data-in>Let in and open gate</button>`
+        : '<p class="sm mt center">No free bay right now. Ask the driver to wait.</p>')
+        : '<p class="sm mt center">Do not let this car in on this pass.</p>'}
       <button class="btn block mt" data-close>Scan another</button>`, { onClose: () => render({ quiet: true }) });
+    el.querySelector('[data-in]')?.addEventListener('click', e => busy(e.currentTarget, async () => {
+      const { booking } = await api(url, { method: 'POST', body: { sig, stall: el.querySelector('[data-bay]').value } });
+      closeSheet(); toast(`${booking.vehicle} parked in bay ${booking.stall} on the monthly pass.`);
+    }));
   } catch (e) { toast(e.message, 'error'); }
 }
 

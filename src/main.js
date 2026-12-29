@@ -8,5 +8,4 @@ import '@fontsource/space-grotesk/latin-700.css';
 import './styles.css';
 import { start } from './app.js';
 
-if ('serviceWorker' in navigator && !window.Capacitor && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 start();

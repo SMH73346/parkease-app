@@ -4,6 +4,7 @@ import { driverRoutes } from './driver.js';
 import { staffRoutes, staffSection } from './staff.js';
 import { setupReminders, syncReminders } from './notify.js';
 import { lang, setLang } from './i18n.js';
+import { maybeTour, showTour } from './tour.js';
 
 export const state = { me: null, favorites: [], unread: 0, rev: 0 };
 
@@ -38,6 +39,7 @@ export async function render({ quiet = false } = {}) {
     shell(route, screen.html, screen);
     screen.after?.($('.page'));
     window.scrollTo(0, scroll);
+    if (!quiet && !document.querySelector('.sheet-bg')) maybeTour(state.me.role);
   } catch (e) {
     if (seq !== renderSeq || !state.me) return;
     console.error(e);
@@ -66,7 +68,8 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-go]');
   if (el) { e.preventDefault(); go(el.dataset.go); }
 });
-window.addEventListener('hashchange', () => { closeSheet(); render(); });
+// Moving to another screen closes an open sheet, except the first-time tutorial.
+window.addEventListener('hashchange', () => { if (!document.querySelector('.sheet-bg [data-tour-body]')) closeSheet(); render(); });
 
 // Android back button: close a sheet first, then go back, then leave the app.
 document.addEventListener('backbutton-capacitor', () => {
@@ -86,7 +89,7 @@ async function loadMe() {
 // Reminders live on the phone, so they are rebuilt from the server's bookings whenever something changes.
 export function refreshReminders() {
   if (state.me?.role !== 'driver') return;
-  api('/api/bookings').then(r => syncReminders(r.bookings, lang())).catch(() => {});
+  api('/api/bookings?scope=now').then(r => syncReminders(r.bookings, lang())).catch(() => {});
 }
 
 async function poll() {
@@ -139,6 +142,7 @@ function renderAuth(notice = '', mode = 'login') {
       <div class="demo mt">
         <button data-demo="demo@parkease.pk">${ico('car', 22)}Driver</button>
         <button data-demo="owner@parkease.pk">${ico('building', 22)}Owner</button>
+        <button data-demo="gate@parkease.pk">${ico('qr', 22)}Gate</button>
         <button data-demo="admin@parkease.pk">${ico('shield', 22)}Admin</button>
       </div></div>`}
   </main>`;
@@ -206,6 +210,7 @@ async function accountScreen() {
       <div class="card mt list" style="padding:6px 16px">
         ${[['notifications', 'bell', 'Notifications'], ['help', 'info', 'Help: how ParkEase works'], ...(u.role === 'driver' ? [['issues', 'flag', 'My reported problems']] : [])]
           .map(([r, i, t]) => `<button class="row btn block" data-go="${r}" style="border:0;justify-content:flex-start;padding:0">${ico(i)}<span class="grow" style="text-align:left">${t}</span>${ico('chevronRight')}</button>`).join('')}
+        <button class="row btn block" data-tour-again style="border:0;justify-content:flex-start;padding:0">${ico('play')}<span class="grow" style="text-align:left">Restart tutorial</span>${ico('chevronRight')}</button>
         <button class="row btn block" data-pw style="border:0;justify-content:flex-start;padding:0">${ico('lock')}<span class="grow" style="text-align:left">Change password</span>${ico('chevronRight')}</button>
         <div class="between" style="min-height:48px">${ico('info')}<span class="grow">Language</span>
           <div class="seg" role="group" aria-label="Language" style="width:170px"><button data-lang="en" aria-pressed="${lang() === 'en'}">English</button><button data-lang="ur" aria-pressed="${lang() === 'ur'}" lang="ur">اردو</button></div></div>
@@ -220,6 +225,7 @@ async function accountScreen() {
         e.preventDefault();
         busy(e.target.querySelector('button'), async () => { await api('/api/me', { method: 'PATCH', body: Object.fromEntries(new FormData(e.target)) }); await loadMe(); toast('Saved.'); render({ quiet: true }); });
       };
+      page.querySelector('[data-tour-again]').onclick = () => showTour(u.role);
       page.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => { setLang(b.dataset.lang); refreshReminders(); render({ quiet: true }); });
       const staffBox = page.querySelector('[data-staff]');
       if (staffBox) staffSection(staffBox);
@@ -232,8 +238,14 @@ async function accountScreen() {
         el.querySelector('form').onsubmit = e => { e.preventDefault(); busy(e.target.querySelector('button'), async () => { await api('/api/me', { method: 'PATCH', body: Object.fromEntries(new FormData(e.target)) }); closeSheet(); toast('Password changed.'); }); };
       };
       page.querySelector('[data-reset]')?.addEventListener('click', async e => {
-        if (!await confirmSheet({ title: 'Reset all demo data?', body: 'Every booking, lot and account made since the start will be deleted on the server, for everyone.', ok: 'Reset', danger: true })) return;
-        busy(e.target, async () => { await api('/api/admin/reset', { method: 'POST' }); await logout(); state.me = null; location.hash = ''; renderAuth('Demo data restored. Log in again.'); });
+        const pin = await new Promise(resolve => {
+          const el = sheet(`<h2>Reset all demo data?</h2><p class="sm mt">Every booking, lot and account made since the start will be deleted on the server, for everyone. A backup is saved first.</p>
+            <label class="field mt"><span>Reset PIN (from the server's WSGI file)</span><input class="input mono" name="pin" inputmode="numeric" autocomplete="off"></label>
+            <div class="row mt"><button class="btn grow" data-close>Back</button><button class="btn danger grow" data-ok>Reset</button></div>`, { onClose: () => resolve(null) });
+          el.querySelector('[data-ok]').onclick = () => { resolve(el.querySelector('input').value.trim() || null); closeSheet(); };
+        });
+        if (!pin) return;
+        busy(e.target, async () => { await api('/api/admin/reset', { method: 'POST', body: { pin } }); await logout(); state.me = null; location.hash = ''; renderAuth('Demo data restored. Log in again.'); });
       });
     },
   };

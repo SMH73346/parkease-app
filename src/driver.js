@@ -34,7 +34,7 @@ function lotCard(l) {
 }
 
 async function parkedBar() {
-  const { bookings } = await api('/api/bookings');
+  const { bookings } = await api('/api/bookings?scope=now');
   const now = Date.now();
   const active = bookings.find(b => b.status === 'active');
   const next = bookings.filter(b => b.status === 'confirmed' && b.start < now + 3 * HOUR).sort((a, b) => a.start - b.start)[0];
@@ -50,15 +50,12 @@ async function parkedBar() {
 
 async function find() {
   const [{ lots }, bar] = await Promise.all([api('/api/lots'), parkedBar()]);
-  const tour = !store.get('pe_tour_done');
   const cities = [...new Set(lots.map(l => l.city).filter(Boolean))].sort();
   if (city && !cities.includes(city)) city = '';
   return {
     title: 'Find parking',
     html: `${bar ? bar + '<div class="mt"></div>' : ''}
-      ${tour ? `<div class="card" style="background:var(--blue-soft);border-color:#BFD3FF">
-        <div class="between"><h3>How it works</h3><button class="icon-btn plain" aria-label="Close tips" data-tour>${ico('x')}</button></div>
-        <ol class="sm" style="margin:8px 0 0;padding-left:20px"><li>Pick a parking with free bays.</li><li>Choose your time and a green bay.</li><li>Show your QR pass at the gate.</li><li>Check out when you leave.</li></ol></div><div class="mt"></div>` : ''}
+
       <button class="btn primary block" data-parknear>${ico('zap')} Park now near me</button>
       <div class="row mt">
         <label class="grow"><span class="sr-only">Search</span>
@@ -94,7 +91,6 @@ async function find() {
         draft[pickLot.id] = { start: soon(), hours: 2, stall: null, payNow: true };
         go('lot/' + pickLot.id);
       });
-      page.querySelector('[data-tour]')?.addEventListener('click', e => { store.set('pe_tour_done', true); e.target.closest('.card').remove(); });
       bindCheckout(page);
     },
   };
@@ -486,7 +482,7 @@ async function booking([id]) {
 }
 
 // Staff check-in without the QR: the plate on the car must match the booking.
-const METHOD_NAMES = { jazzcash: 'JazzCash', easypaisa: 'Easypaisa', card: 'Card', online: 'Online', cash: 'Cash', 'walk-in': 'Cash at exit' };
+const METHOD_NAMES = { jazzcash: 'JazzCash', easypaisa: 'Easypaisa', card: 'Card', online: 'Online', cash: 'Cash', 'walk-in': 'Cash at exit', pass: 'Monthly pass' };
 function receiptSheet(b) {
   const rows = [['Receipt', b.id], ['Parking', b.lotName], ['Bay', b.stall], ['Car', b.vehicle || '—'], ['Arrived', when(b.checkedIn || b.start)],
     ['Left', b.checkedOut ? when(b.checkedOut) : '—'], ['Rate', `${rs(b.rate)}/hour`], ['Total', rs(b.total)], ['Paid with', METHOD_NAMES[b.method] || b.method],
