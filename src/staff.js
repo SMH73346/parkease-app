@@ -3,9 +3,10 @@ import { state, go, render } from './app.js';
 import { reportSheet, plateSheet } from './driver.js';
 import { esc, ico, rs, hm, when, ago, toast, sheet, closeSheet, busy, confirmSheet, kv, badge, freeClass } from './ui.js';
 
-const O = ['owner'], A = ['admin'], OA = ['owner', 'admin'];
+const O = ['owner'], A = ['admin'], OA = ['owner', 'admin'], OS = ['owner', 'staff'];
 const isAdmin = () => state.me.role === 'admin';
 
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const bookingRow = b => `<button class="card" data-go="booking/${b.id}">
   <div class="between"><b class="ellipsis grow">${esc(b.userName || '')} · Bay ${esc(b.stall)}</b>${badge(b.status)}</div>
   <p class="sm muted" style="margin-top:4px">${esc(b.lotName)} · ${when(b.start)}–${hm(b.end)} · ${esc(b.vehicle) || 'no plate'}</p></button>`;
@@ -111,9 +112,11 @@ async function mylot([id]) {
         <div class="between"><span><b>${rs(l.price)}/hour</b>${l.priceNow !== l.price ? ` <span class="sm muted">(${rs(l.priceNow)} right now)</span>` : ''}</span><button class="btn" data-price>Change</button></div>
       </div>
       <h2 class="mt">Bays</h2>
-      <p class="sm muted mt" style="margin-top:4px">${l.live ? 'Set by the ESP32 sensors.' : 'Tap a bay to mark a car without a booking as parked, or the bay as free again.'}</p>
-      <div class="bays mt">${l.stalls.map(s => `<button class="bay ${s.state}" data-bay="${esc(s.num)}" data-state="${s.state}" ${l.live ? 'disabled' : ''} style="cursor:${l.live ? 'default' : 'pointer'}"
-        aria-label="Bay ${esc(s.num)}, ${label[s.state]}">${esc(s.num)}<small>${label[s.state]}</small></button>`).join('')}</div>`,
+      <p class="sm muted mt" style="margin-top:4px">${l.live ? 'Set by the ESP32 sensors. Tap a free bay to add a walk-in car.' : 'Tap a free bay to add a walk-in car (the bill starts now), or a taken bay to mark it free again.'}</p>
+      <div class="bays mt">${l.stalls.map(s => `<button class="bay ${s.state}" data-bay="${esc(s.num)}" data-state="${s.state}" style="cursor:pointer"
+        aria-label="Bay ${esc(s.num)}, ${label[s.state]}">${esc(s.num)}<small>${label[s.state]}</small></button>`).join('')}</div>
+      <h2 class="mt">Busy hours</h2><p class="sm muted" style="margin-top:4px">Average share of bays in use, last 4 weeks.</p>
+      <div class="card mt" data-heat><p class="sm muted">Loading…</p></div>`,
     after(page) {
       document.querySelector('[data-edit]')?.addEventListener('click', () => lotForm(l));
       page.querySelectorAll('[data-toggle]').forEach(t => t.onchange = () => busy(null, async () => {
@@ -124,19 +127,83 @@ async function mylot([id]) {
           <p class="xs muted mt">Existing bookings keep their price.</p><button class="btn primary block mt">Save</button>`);
         el.querySelector('.primary').onclick = e => busy(e.currentTarget, async () => { await api('/api/lots/' + l.id, { method: 'PATCH', body: { price: +el.querySelector('input').value } }); closeSheet(); toast('Price saved.'); render({ quiet: true }); });
       };
-      if (!l.live) page.querySelectorAll('[data-bay]').forEach(b => b.onclick = async () => {
+      page.querySelectorAll('[data-bay]').forEach(b => b.onclick = async () => {
         if (b.dataset.state === 'reserved') return toast('This bay is booked. Use Scan when the car arrives.');
-        const to = b.dataset.state === 'occupied' ? 'available' : 'occupied';
-        if (!await confirmSheet({ title: `Bay ${b.dataset.bay}`, body: to === 'occupied' ? 'Mark this bay as taken by a car without a booking?' : 'Mark this bay as free again?', ok: to === 'occupied' ? 'Mark taken' : 'Mark free' })) return;
-        busy(null, async () => { await api(`/api/lots/${l.id}/stalls/${encodeURIComponent(b.dataset.bay)}`, { method: 'POST', body: { state: to } }); render({ quiet: true }); });
+        if (b.dataset.state === 'available') return walkinSheet(l.id, b.dataset.bay);
+        if (l.live) return toast('The sensors set this bay. It frees itself when the car leaves.');
+        if (!await confirmSheet({ title: `Bay ${b.dataset.bay}`, body: 'Mark this bay as free again? Only if no car is there.', ok: 'Mark free' })) return;
+        busy(null, async () => { await api(`/api/lots/${l.id}/stalls/${encodeURIComponent(b.dataset.bay)}`, { method: 'POST', body: { state: 'available' } }); render({ quiet: true }); });
       });
+      api(`/api/lots/${l.id}/occupancy`).then(o => heatmap(page.querySelector('[data-heat]'), o)).catch(e => { page.querySelector('[data-heat]').innerHTML = `<p class="sm muted">${esc(e.message)}</p>`; });
     },
+  };
+}
+
+// Busy hours: one row per weekday, one cell per hour, darker = fuller. Numbers on hover/long-press and in the summary line.
+function heatmap(box, o) {
+  const hours = [6, 8, 10, 12, 14, 16, 18, 20, 22];
+  const cell = v => `background:rgba(20,99,255,${0.08 + v * 0.92})`;
+  box.innerHTML = `<p class="sm"><b>Busiest: ${DAYS[o.busiest.day]} ${String(o.busiest.hour).padStart(2, '0')}:00</b>, about ${Math.round(o.busiest.share * 100)}% of ${o.bays} bays in use.</p>
+    <div style="display:grid;grid-template-columns:34px repeat(24,1fr);gap:2px;margin-top:10px;font-size:10px" role="img" aria-label="Busy hours by weekday">
+      <span></span>${Array.from({ length: 24 }, (_, h) => `<span class="muted" style="text-align:center">${hours.includes(h) ? h : ''}</span>`).join('')}
+      ${o.grid.map((row, d) => `<span class="muted">${DAYS[d]}</span>${row.map((v, h) => `<span title="${DAYS[d]} ${h}:00 · ${Math.round(v * 100)}%" style="height:18px;border-radius:3px;${cell(v)}"></span>`).join('')}`).join('')}
+    </div>
+    <div class="row xs muted" style="margin-top:8px;gap:6px">Quiet <span style="width:60px;height:8px;border-radius:4px;background:linear-gradient(90deg,rgba(20,99,255,.08),#1463FF)"></span> Full</div>
+    <p class="xs muted mt">Tip: turn on smart pricing to charge more at your busiest hours.</p>`;
+}
+
+// Walk-in: a car without a booking. Pick the parking and a free bay, type the plate; the bill runs until check-out (cash).
+export async function walkinSheet(lotId, bay) {
+  const { lots: mine } = await api('/api/lots?scope=mine');
+  const open = mine.filter(l => l.approval === 'approved');
+  if (!open.length) return toast('No approved parking yet.', 'error');
+  lotId = lotId || open[0].id;
+  const el = sheet(`<h2>Walk-in car</h2><p class="sm muted mt">For a car without a booking. The bill starts now and is paid in cash at check-out.</p>
+    <label class="field mt"><span>Parking</span><select class="input" data-lot>${open.map(l => `<option value="${l.id}" ${l.id === lotId ? 'selected' : ''}>${esc(l.name)} (${l.available} free)</option>`).join('')}</select></label>
+    <label class="field mt"><span>Bay</span><select class="input" data-bay><option>Loading…</option></select></label>
+    <label class="field mt"><span>Number plate</span><input class="input mono" name="plate" autocapitalize="characters" placeholder="e.g. PSH-2214"></label>
+    <button class="btn green block mt" data-ok>Start parking</button>`);
+  const bays = el.querySelector('[data-bay]');
+  const load = async id => {
+    const { lot } = await api('/api/lots/' + encodeURIComponent(id));
+    const free = lot.stalls.filter(s => s.state === 'available');
+    bays.innerHTML = free.length ? free.map(s => `<option ${s.num === bay ? 'selected' : ''}>${esc(s.num)}</option>`).join('') : '<option value="">No free bay</option>';
+  };
+  load(lotId).catch(e => toast(e.message, 'error'));
+  el.querySelector('[data-lot]').onchange = e => { bay = null; load(e.target.value); };
+  el.querySelector('[data-ok]').onclick = e => busy(e.currentTarget, async () => {
+    if (!bays.value) throw new Error('No free bay at this parking.');
+    const { booking } = await api('/api/walkins', { method: 'POST', body: { lotId: el.querySelector('[data-lot]').value, stall: bays.value, plate: el.querySelector('[name=plate]').value } });
+    closeSheet(); toast(`${booking.vehicle} parked in bay ${booking.stall}. Bill started.`); render({ quiet: true });
+  });
+}
+
+// Owner's gate staff, shown on the owner's Account screen.
+export async function staffSection(box) {
+  const { staff } = await api('/api/staff');
+  box.innerHTML = `<div class="card mt"><div class="between"><h3>Gate staff</h3><button class="btn" data-add-staff>${ico('plus')} Add</button></div>
+    <p class="sm muted" style="margin-top:4px">Guards get their own login. They can scan passes, check cars in and out and add walk-ins, but can't see takings or change prices.</p>
+    <div class="list mt">${staff.length ? staff.map(u => `<div class="between"><div class="grow"><b>${esc(u.name)}</b> ${u.status !== 'active' ? badge(u.status) : ''}<p class="sm muted ellipsis">${esc(u.email)}</p></div>
+      <button class="btn ${u.status === 'active' ? 'danger' : ''}" data-st="${u.id}" data-to="${u.status === 'active' ? 'suspended' : 'active'}">${u.status === 'active' ? 'Remove access' : 'Give access'}</button></div>`).join('')
+      : '<p class="sm muted">No gate staff yet.</p>'}</div></div>`;
+  box.querySelectorAll('[data-st]').forEach(b => b.onclick = () => busy(b, async () => {
+    await api('/api/staff/' + b.dataset.st, { method: 'PATCH', body: { status: b.dataset.to } }); toast('Saved.'); staffSection(box);
+  }));
+  box.querySelector('[data-add-staff]').onclick = () => {
+    const el = sheet(`<h2>Add gate staff</h2><form class="stack mt">
+      <label class="field"><span>Name</span><input class="input" name="name" required></label>
+      <label class="field"><span>Email (their login)</span><input class="input" name="email" type="email" inputmode="email" required></label>
+      <label class="field"><span>Password (6+ characters, tell them in person)</span><input class="input" name="password" type="text" minlength="6" required></label>
+      <button class="btn primary block">Create login</button></form>`);
+    el.querySelector('form').onsubmit = e => { e.preventDefault(); busy(e.target.querySelector('button'), async () => {
+      await api('/api/staff', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); closeSheet(); toast('Gate staff login created.'); staffSection(box); }); };
   };
 }
 
 // ------------------------------------------------------------ Bookings at my lots
 let bFilter = 'today';
 async function lotBookings() {
+  if (bFilter === 'passes') return lotPasses();
   const { bookings } = await api('/api/bookings?scope=lots');
   const today = new Date().toDateString();
   const groups = {
@@ -147,9 +214,25 @@ async function lotBookings() {
   const shown = groups[bFilter].sort((a, b) => bFilter === 'past' ? b.start - a.start : a.start - b.start);
   return {
     title: 'Bookings',
-    html: `<div class="seg" role="group">${[['today', 'Today'], ['upcoming', 'Upcoming'], ['past', 'Past']].map(([k, t]) => `<button data-t="${k}" aria-pressed="${bFilter === k}">${t} (${groups[k].length})</button>`).join('')}</div>
+    html: `${lotSeg(groups)}
       <div class="list mt">${shown.length ? shown.slice(0, 100).map(bookingRow).join('') : '<div class="empty">Nothing here.</div>'}</div>`,
-    after(page) { page.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { bFilter = b.dataset.t; render({ quiet: true }); }); },
+    after(page) { bindLotSeg(page); },
+  };
+}
+
+const lotSeg = (groups = {}) => `<div class="seg" role="group">${[['today', 'Today'], ['upcoming', 'Upcoming'], ['past', 'Past'], ['passes', 'Passes']].map(([k, t]) =>
+  `<button data-t="${k}" aria-pressed="${bFilter === k}">${t}${groups[k] ? ` (${groups[k].length})` : ''}</button>`).join('')}</div>`;
+const bindLotSeg = page => page.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { bFilter = b.dataset.t; render({ quiet: true }); });
+
+async function lotPasses() {
+  const { passes } = await api('/api/passes');
+  return {
+    title: 'Bookings',
+    html: `${lotSeg()}<div class="list mt">${passes.length ? passes.map(p => `<div class="card">
+      <div class="between"><b class="ellipsis grow">${esc(p.userName)} · ${esc(p.plate)}</b>${p.valid ? `<span class="badge green">${p.daysLeft} days left</span>` : '<span class="badge gray">Expired</span>'}</div>
+      <p class="sm muted" style="margin-top:4px">${esc(p.lotName)} · ${rs(p.price)} · used ${p.uses} time${p.uses === 1 ? '' : 's'}${p.lastUsed ? `, last ${ago(p.lastUsed)}` : ''}</p></div>`).join('')
+      : '<div class="empty">No monthly passes yet.</div>'}</div>`,
+    after: bindLotSeg,
   };
 }
 
@@ -160,12 +243,24 @@ window.addEventListener('hashchange', stopCamera);
 
 // A scanned pass is {"t":"parkease","id":"PK-…","s":"<signature>"}; a typed booking number has no signature.
 function passFrom(text) {
-  try { const o = JSON.parse(text); if (o && o.id) return { id: String(o.id), sig: o.s ? String(o.s) : '' }; } catch { /* typed booking number */ }
+  try { const o = JSON.parse(text); if (o && o.id) return { id: String(o.id), sig: o.s ? String(o.s) : '', monthly: o.t === 'parkease-pass' }; } catch { /* typed booking number */ }
   return { id: String(text).trim().toUpperCase(), sig: '' };
 }
 
+async function showMonthly(id, sig) {
+  try {
+    const { pass: p } = await api(`/api/passes/${encodeURIComponent(id)}/scan`, { method: 'POST', body: { sig } });
+    sheet(`<div class="center" style="color:${p.valid ? 'var(--green)' : 'var(--red)'}">${ico(p.valid ? 'checkCircle' : 'alert', 44)}</div>
+      <h2 class="center">${p.valid ? 'Valid monthly pass' : 'Monthly pass expired'}</h2>
+      <div class="mt">${kv([['Driver', esc(p.userName || '')], ['Parking', esc(p.lotName)], ['Car', esc(p.plate)], ['Valid until', when(p.end)], ['Used', `${p.uses} times`]])}</div>
+      <p class="sm mt center">${p.valid ? 'Check the plate, then let the car in. Any free bay.' : 'Do not let this car in on this pass.'}</p>
+      <button class="btn block mt" data-close>Scan another</button>`, { onClose: () => render({ quiet: true }) });
+  } catch (e) { toast(e.message, 'error'); }
+}
+
 async function showScanned(raw) {
-  const { id, sig } = passFrom(raw);
+  const { id, sig, monthly } = passFrom(raw);
+  if (monthly) return showMonthly(id, sig);
   try {
     const { booking: b } = await api('/api/bookings/' + encodeURIComponent(id));
     const ok = b.status === 'confirmed';
@@ -187,12 +282,14 @@ async function scan() {
   return {
     title: 'Scan QR pass',
     html: `<div class="card"><video class="scan-video" data-video playsinline muted aria-label="Camera"></video>
-      <p class="sm muted center mt" data-msg>Point the camera at the driver's QR pass.</p>
+      <p class="sm muted center mt" data-msg>Point the camera at the driver's QR pass or monthly pass.</p>
       <button class="btn primary block mt" data-start>${ico('camera')} Start camera</button></div>
+      <button class="btn block mt" data-walkin>${ico('car')} Walk-in car (no booking)</button>
       <form class="card mt stack" data-manual><label class="field"><span>Or type the booking ID</span><input class="input mono" name="id" placeholder="PK-2026-1088" autocapitalize="characters"></label>
         <button class="btn block">Check booking</button></form>`,
     after(page) {
       const video = page.querySelector('[data-video]'), msg = page.querySelector('[data-msg]');
+      page.querySelector('[data-walkin]').onclick = () => { stopCamera(); walkinSheet(); };
       page.querySelector('[data-manual]').onsubmit = e => { e.preventDefault(); const v = e.target.id.value.trim(); if (v) showScanned(v); };
       page.querySelector('[data-start]').onclick = async e => {
         if (!('BarcodeDetector' in window)) { msg.textContent = "This phone can't read QR codes in the app. Type the booking ID below."; return; }
@@ -303,8 +400,8 @@ export const staffRoutes = {
   dash: Object.assign(dash, { roles: OA }),
   lots: Object.assign(lots, { roles: O }),
   mylot: Object.assign(mylot, { roles: OA }),
-  'lot-bookings': Object.assign(lotBookings, { roles: O }),
-  scan: Object.assign(scan, { roles: O }),
+  'lot-bookings': Object.assign(lotBookings, { roles: OS }),
+  scan: Object.assign(scan, { roles: OS }),
   approvals: Object.assign(approvals, { roles: A }),
   users: Object.assign(users, { roles: A }),
   issues: Object.assign(issues, { roles: ['admin', 'driver'] }),

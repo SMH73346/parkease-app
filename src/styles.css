@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root {
   --blue: #1463FF; --blue-dark: #0B4CD6; --blue-soft: #EAF1FF; --navy: #0B1B3A;
   --bg: #F4F7FC; --card: #fff; --line: #DCE5F2; --text: #0B1B3A; --muted: #5A6B87;
@@ -120,3 +121,12 @@ textarea.input { min-height: 96px; resize: vertical; }
 .scan-video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 16px; background: #000; display: block; }
 .stars { display: inline-flex; color: #E0A800; }
 .stars button { border: 0; background: none; color: inherit; width: 44px; height: 44px; cursor: pointer; }
+
+/* Urdu (right-to-left) */
+[dir="rtl"] body { font-family: 'Noto Naskh Arabic', 'Noto Sans Arabic', 'Noto Nastaliq Urdu', var(--font); }
+[dir="rtl"] [style*="text-align:left"] { text-align: right !important; }
+[dir="rtl"] .pw .icon-btn { right: auto; left: 0; }
+[dir="rtl"] .pw .input { padding-right: 14px !important; padding-left: 52px; }
+[dir="rtl"] .mono, [dir="rtl"] input[type="email"], [dir="rtl"] .bay { direction: ltr; }
+.lang-btn { position: absolute; top: calc(12px + var(--top)); right: 16px; min-height: 40px; }
+[dir="rtl"] .lang-btn { right: auto; left: 16px; }

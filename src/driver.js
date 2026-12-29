@@ -1,5 +1,5 @@
 import { api, store } from './api.js';
-import { state, go, render, refreshMe } from './app.js';
+import { state, go, render, refreshMe, refreshReminders } from './app.js';
 import { esc, ico, rs, hm, when, mins, dateInput, timeInput, fromInputs, toast, sheet, closeSheet, busy, confirmSheet, kv, badge, freeClass, $ } from './ui.js';
 
 const D = ['driver'];
@@ -7,6 +7,14 @@ const HOUR = 3600000;
 
 // ------------------------------------------------------------ Find
 let filter = 'all', query = '', city = store.get('pe_city') || '';
+let here = null; // {lat, lng} once the driver taps Near me
+const km = l => here ? Math.hypot((l.lat - here.lat) * 111, (l.lng - here.lng) * 111 * Math.cos(here.lat * Math.PI / 180)) : null;
+function locate() {
+  return new Promise((ok, fail) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(
+    p => ok(here = { lat: p.coords.latitude, lng: p.coords.longitude }),
+    () => fail(new Error("Couldn't get your location. Allow location for ParkEase in phone Settings.")), { timeout: 10000, maximumAge: 120000 })
+    : fail(new Error('Location is not available on this phone.')));
+}
 
 function lotCard(l) {
   const fav = state.favorites.includes(l.id);
@@ -17,6 +25,7 @@ function lotCard(l) {
       <p class="sm muted ellipsis">${esc([l.area, l.city].filter(Boolean).join(', ') || l.address)}</p>
       <div class="row wrap mt" style="gap:6px;margin-top:8px">
         <span class="badge gray">${rs(l.priceNow)}/hour</span>
+        ${km(l) != null ? `<span class="badge gray">${km(l) < 10 ? km(l).toFixed(1) : Math.round(km(l))} km</span>` : ''}
         ${l.rating ? `<span class="badge gray">${ico('starFill', 13)} ${l.rating}</span>` : ''}
         ${l.live ? `<span class="badge">${ico('zap', 13)} Live sensors</span>` : ''}
         ${l.ev ? '<span class="badge green">EV</span>' : ''}${l.accessible ? '<span class="badge gray">Accessible</span>' : ''}
@@ -50,13 +59,14 @@ async function find() {
       ${tour ? `<div class="card" style="background:var(--blue-soft);border-color:#BFD3FF">
         <div class="between"><h3>How it works</h3><button class="icon-btn plain" aria-label="Close tips" data-tour>${ico('x')}</button></div>
         <ol class="sm" style="margin:8px 0 0;padding-left:20px"><li>Pick a parking with free bays.</li><li>Choose your time and a green bay.</li><li>Show your QR pass at the gate.</li><li>Check out when you leave.</li></ol></div><div class="mt"></div>` : ''}
-      <div class="row">
+      <button class="btn primary block" data-parknear>${ico('zap')} Park now near me</button>
+      <div class="row mt">
         <label class="grow"><span style="position:absolute;left:-9999px">Search</span>
           <input class="input" type="search" data-q placeholder="Search by name or area" value="${esc(query)}"></label>
         <label><span style="position:absolute;left:-9999px">City</span>
           <select class="input" data-city style="width:auto;max-width:150px">${['', ...cities].map(c => `<option value="${esc(c)}" ${c === city ? 'selected' : ''}>${c || 'All cities'}</option>`).join('')}</select></label>
       </div>
-      <div class="chips mt" role="group" aria-label="Filter">${[['all', 'All'], ['fav', 'Favourites'], ['live', 'Live'], ['ev', 'EV charging'], ['acc', 'Accessible']]
+      <div class="chips mt" role="group" aria-label="Filter">${[['all', 'All'], ['near', 'Near me'], ['fav', 'Favourites'], ['live', 'Live'], ['ev', 'EV charging'], ['acc', 'Accessible']]
         .map(([k, t]) => `<button class="chip" data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('')}</div>
       <div class="list mt" data-list></div>`,
     after(page) {
@@ -64,14 +74,26 @@ async function find() {
       const draw = () => {
         const q = query.toLowerCase();
         const shown = lots.filter(l => (!city || l.city === city || l.live) && (!q || (l.name + ' ' + l.area + ' ' + l.address + ' ' + (l.city || '')).toLowerCase().includes(q))
-          && (filter === 'all' || (filter === 'fav' && state.favorites.includes(l.id)) || (filter === 'live' && l.live) || (filter === 'ev' && l.ev) || (filter === 'acc' && l.accessible)))
-          .sort((a, b) => b.live - a.live || (b.available > 0) - (a.available > 0) || b.available - a.available);
+          && (filter === 'all' || filter === 'near' || (filter === 'fav' && state.favorites.includes(l.id)) || (filter === 'live' && l.live) || (filter === 'ev' && l.ev) || (filter === 'acc' && l.accessible)))
+          .sort((a, b) => filter === 'near' && here ? km(a) - km(b) : b.live - a.live || (b.available > 0) - (a.available > 0) || b.available - a.available);
         list.innerHTML = shown.length ? shown.map(lotCard).join('') : `<div class="empty">${filter === 'fav' ? 'No favourites yet. Open a parking and tap the heart.' : 'No parking matches.'}</div>`;
       };
       draw();
       page.querySelector('[data-q]').oninput = e => { query = e.target.value; draw(); };
       page.querySelector('[data-city]').onchange = e => { city = e.target.value; store.set('pe_city', city || null); draw(); };
-      page.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; page.querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); });
+      page.querySelectorAll('[data-f]').forEach(b => b.onclick = async () => {
+        if (b.dataset.f === 'near' && !here) { try { await locate(); } catch (e) { return toast(e.message, 'error'); } }
+        filter = b.dataset.f; page.querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b)); draw();
+      });
+      // Park now near me: closest parking with a free bay (or the emptiest one in the chosen city without location), straight to paying.
+      page.querySelector('[data-parknear]').onclick = e => busy(e.currentTarget, async () => {
+        await locate().catch(() => null);
+        const open = lots.filter(l => l.available > 0 && (!city || l.city === city || here));
+        const pickLot = open.sort((a, b) => here ? km(a) - km(b) : b.available - a.available)[0];
+        if (!pickLot) throw new Error('No free bays nearby right now.');
+        draft[pickLot.id] = { start: soon(), hours: 2, stall: null, payNow: true };
+        go('lot/' + pickLot.id);
+      });
       page.querySelector('[data-tour]')?.addEventListener('click', e => { store.set('pe_tour_done', true); e.target.closest('.card').remove(); });
       bindCheckout(page);
     },
@@ -83,12 +105,17 @@ const draft = {};
 
 async function lot([id]) {
   const now = Date.now();
-  const d = draft[id] ||= { start: Math.ceil((now + 5 * 60000) / 900000) * 900000, hours: 2, stall: null };
-  if (d.start < now - 5 * 60000) d.start = Math.ceil(now / 900000) * 900000;
+  const d = draft[id] ||= { start: soon(), hours: 2, stall: null };
+  if (d.start < now - 5 * 60000) d.start = soon();
   const { lot: l } = await api(`/api/lots/${encodeURIComponent(id)}?start=${d.start}&hours=${d.hours}`);
   if (d.stall && l.stalls.find(s => s.num === d.stall)?.state !== 'available') d.stall = null;
   const fav = state.favorites.includes(l.id);
   const total = l.priceNow * d.hours;
+  const best = bestBay(l), chosen = d.stall ? l.stalls.find(s => s.num === d.stall) : best;
+  const tomorrow9 = new Date(now + 864e5); tomorrow9.setHours(9, 0, 0, 0);
+  const evening = new Date(now); evening.setHours(18, 0, 0, 0);
+  const startChips = [[soon(), 'Now'], [soon() + 1800000, 'In 30 min'], [soon() + 3600000, 'In 1 hour'],
+    ...(evening.getTime() > now + 3600000 ? [[evening.getTime(), 'This evening 6:00']] : []), [tomorrow9.getTime(), 'Tomorrow 9:00']];
   const label = { available: 'Free', reserved: 'Booked', occupied: 'Taken' };
   return {
     title: l.name, back: true,
@@ -110,49 +137,71 @@ async function lot([id]) {
         </div>
       </div>
 
+      ${l.approval === 'approved' && l.active ? `<button class="btn primary block mt" data-parknow ${best ? '' : 'disabled'}>${ico('zap')} ${best ? `Park now · next 2 hours · bay ${esc(best.num)}` : 'Full right now'}</button>` : ''}
+
       <h2 class="mt">1. When</h2>
-      <div class="card mt row wrap" style="gap:10px">
-        <label class="field grow" style="min-width:140px"><span>Date</span><input class="input" type="date" data-date value="${dateInput(d.start)}" min="${dateInput(now)}"></label>
-        <label class="field grow" style="min-width:110px"><span>Arrive at</span><input class="input" type="time" data-time value="${timeInput(d.start)}"></label>
-        <div class="field" style="flex-basis:100%"><span>How long</span>
-          <div class="row"><button class="icon-btn" data-h="-1" aria-label="Less time">${ico('minus')}</button>
-            <b class="grow center" aria-live="polite">${d.hours} hour${d.hours > 1 ? 's' : ''} · until ${hm(d.start + d.hours * HOUR)}</b>
-            <button class="icon-btn" data-h="1" aria-label="More time">${ico('plus')}</button></div></div>
+      <div class="card mt stack">
+        <div><p class="sm b">Arrive</p><div class="chips mt" style="margin-top:6px" role="group" aria-label="Arrive">${startChips.map(([t, label]) =>
+          `<button class="chip" data-start="${t}" aria-pressed="${Math.abs(t - d.start) < 60000}">${label}</button>`).join('')}
+          <button class="chip" data-other aria-pressed="${!startChips.some(([t]) => Math.abs(t - d.start) < 60000)}">${startChips.some(([t]) => Math.abs(t - d.start) < 60000) ? 'Other time' : when(d.start)}</button></div></div>
+        <div class="row wrap" data-pickers ${startChips.some(([t]) => Math.abs(t - d.start) < 60000) ? 'hidden' : ''} style="gap:10px">
+          <label class="field grow" style="min-width:140px"><span>Date</span><input class="input" type="date" data-date value="${dateInput(d.start)}" min="${dateInput(now)}"></label>
+          <label class="field grow" style="min-width:110px"><span>Time</span><input class="input" type="time" data-time value="${timeInput(d.start)}"></label>
+        </div>
+        <div><p class="sm b">Stay for</p><div class="chips mt" style="margin-top:6px" role="group" aria-label="Stay for">${[1, 2, 3, 4, 6, 8].map(h =>
+          `<button class="chip" data-hours="${h}" aria-pressed="${d.hours === h}">${h} h</button>`).join('')}</div>
+          <p class="sm muted" style="margin-top:6px">Until ${hm(d.start + d.hours * HOUR)}</p></div>
       </div>
 
-      <div class="between mt"><h2>2. Pick a bay</h2><span class="sm muted">${l.available} of ${l.total} free</span></div>
+      <div class="between mt"><h2>2. Bay</h2><span class="sm muted">${l.available} of ${l.total} free</span></div>
+      <div class="card mt">${chosen ? `<div class="between"><div><b>Bay ${esc(chosen.num)}</b><p class="sm muted">${d.stall ? 'Your choice' : 'Best free bay, picked for you'}${chosen.ev ? ' · EV charging' : ''}${chosen.accessible ? ' · accessible' : ''}</p></div>
+          <button class="btn" data-change aria-expanded="${!!d.showBays}">${d.showBays ? 'Hide bays' : 'Change bay'}</button></div>` : '<p class="b">No free bay at this time. Try another time.</p>'}</div>
+      <div data-baybox ${d.showBays || !chosen ? '' : 'hidden'}>
       <div class="legend mt"><span><i style="background:var(--green-soft);border:1.5px solid #9BD9B2"></i>Free</span><span><i style="background:var(--yellow-soft);border:1.5px solid #EFD58A"></i>Booked</span>
         <span><i style="background:var(--red-soft);border:1.5px solid #F2B5B5"></i>Taken</span><span><i style="background:var(--blue-soft);border:1.5px solid var(--blue)"></i>Yours</span></div>
       <div class="bays mt" role="group" aria-label="Bays">${l.stalls.map(s => {
         const st = s.mine ? 'mine' : s.state;
-        return `<button class="bay ${st}" data-bay="${esc(s.num)}" aria-pressed="${d.stall === s.num}" ${s.state !== 'available' ? 'aria-disabled="true"' : ''}
+        return `<button class="bay ${st}" data-bay="${esc(s.num)}" aria-pressed="${chosen?.num === s.num}" ${s.state !== 'available' ? 'aria-disabled="true"' : ''}
           aria-label="Bay ${esc(s.num)}, ${s.mine ? 'your booking' : label[s.state]}${s.ev ? ', EV charging' : ''}${s.accessible ? ', accessible' : ''}">
           ${esc(s.num)}<small>${s.mine ? 'Yours' : label[s.state]}${s.ev ? ' ⚡' : ''}${s.accessible ? ' ♿' : ''}</small></button>`;
-      }).join('')}</div>
+      }).join('')}</div></div>
+
+      <div class="card mt between" style="background:var(--blue-soft);border-color:#BFD3FF">
+        <div><b>Park here every day?</b><p class="sm">Monthly pass: ${rs(l.monthly)} for 30 days, any time.</p></div>
+        <button class="btn" data-pass>Get pass</button></div>
 
       ${l.reviewList.length ? `<h2 class="mt">Reviews</h2><div class="list mt">${l.reviewList.slice(0, 5).map(r => `<div class="card">
         <div class="between"><b>${esc(r.userName)}</b><span class="stars" aria-label="${r.rating} out of 5">${ico('starFill', 14).repeat(r.rating)}</span></div>
         ${r.text ? `<p class="sm mt" style="margin-top:6px">${esc(r.text)}</p>` : ''}</div>`).join('')}</div>` : ''}
       <div style="height:84px"></div>
-      <div class="map-card card" style="bottom:calc(74px + var(--bottom))" ${d.stall ? '' : 'hidden'} data-bar>
-        <div class="between"><div><b>Bay ${esc(d.stall || '')}</b><p class="sm muted">${when(d.start)} · ${d.hours} h · about ${rs(total)}</p></div>
+      <div class="map-card card" style="bottom:calc(74px + var(--bottom))" ${chosen ? '' : 'hidden'} data-bar>
+        <div class="between"><div><b>Bay ${esc(chosen?.num || '')}</b><p class="sm muted">${when(d.start)} · ${d.hours} h · about ${rs(total)}</p></div>
           <button class="btn primary" data-continue>Continue</button></div></div>`,
     after(page) {
       const redraw = () => render({ quiet: true });
+      const pick = () => paySheet(l, { ...d, stall: chosen.num });
+      if (d.payNow) { d.payNow = false; if (chosen) pick(); }
+      page.querySelectorAll('[data-start]').forEach(b => b.onclick = () => { d.start = +b.dataset.start; d.stall = null; redraw(); });
+      page.querySelector('[data-other]').onclick = () => { page.querySelector('[data-pickers]').hidden = false; page.querySelector('[data-date]').focus(); };
       page.querySelector('[data-date]').onchange = page.querySelector('[data-time]').onchange = () => {
         const t = fromInputs(page.querySelector('[data-date]').value, page.querySelector('[data-time]').value);
         if (!t) return;
         if (t < Date.now() - 5 * 60000) { toast('That time has passed. Pick a later time.', 'error'); return redraw(); }
         d.start = t; d.stall = null; redraw();
       };
-      page.querySelectorAll('[data-h]').forEach(b => b.onclick = () => { d.hours = Math.min(12, Math.max(1, d.hours + +b.dataset.h)); redraw(); });
+      page.querySelectorAll('[data-hours]').forEach(b => b.onclick = () => { d.hours = +b.dataset.hours; redraw(); });
+      page.querySelector('[data-change]')?.addEventListener('click', () => { d.showBays = !d.showBays; redraw(); });
       page.querySelectorAll('[data-bay]').forEach(b => b.onclick = () => {
         const s = l.stalls.find(x => x.num === b.dataset.bay);
         if (s.mine) return toast('You already booked this bay for this time.');
         if (s.state !== 'available') return toast(`Bay ${s.num} is ${label[s.state].toLowerCase()} at this time. Pick a green one.`);
-        d.stall = d.stall === s.num ? null : s.num; redraw();
+        d.stall = s.num; redraw();
       });
-      page.querySelector('[data-continue]')?.addEventListener('click', () => paySheet(l, d));
+      page.querySelector('[data-continue]')?.addEventListener('click', pick);
+      page.querySelector('[data-parknow]')?.addEventListener('click', () => {
+        Object.assign(d, { start: soon(), hours: 2, stall: null, payNow: true }); redraw();
+      });
+      page.querySelector('[data-pass]').onclick = () => passBuySheet(l);
       document.querySelector('[data-fav]').onclick = e => busy(e.currentTarget, async () => {
         await api('/api/favorites/' + l.id, { method: fav ? 'DELETE' : 'PUT' }); await refreshMe(); toast(fav ? 'Removed from favourites.' : 'Added to favourites.'); redraw();
       });
@@ -160,23 +209,77 @@ async function lot([id]) {
   };
 }
 
+const soon = () => Math.ceil((Date.now() + 2 * 60000) / 300000) * 300000;
+
+// Best free bay: lowest number (nearest the entrance), keeping EV and accessible bays for those who need them.
+function bestBay(l) {
+  const free = l.stalls.filter(s => s.state === 'available' && !s.mine);
+  return free.find(s => !s.ev && !s.accessible) || free[0] || null;
+}
+
+const METHODS = [['jazzcash', 'JazzCash'], ['easypaisa', 'Easypaisa'], ['card', 'Card']];
+const methodPicker = () => `<div class="field mt"><span>Pay with</span><div class="seg" role="radiogroup" data-methods>${METHODS.map(([k, t], i) =>
+  `<button type="button" role="radio" data-m="${k}" aria-pressed="${i === 0}" aria-checked="${i === 0}">${t}</button>`).join('')}</div></div>`;
+function bindMethods(el) {
+  el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => el.querySelectorAll('[data-m]').forEach(x => {
+    x.setAttribute('aria-pressed', x === b); x.setAttribute('aria-checked', x === b); }));
+  return () => el.querySelector('[data-m][aria-pressed="true"]').dataset.m;
+}
+// Simulated wallet approval, so the demo feels like a real payment without any money moving.
+const fakeApproval = m => new Promise(r => setTimeout(r, m === 'card' ? 600 : 1200));
+
 function paySheet(l, d) {
   const total = l.priceNow * d.hours, advance = Math.min(100, total);
   const el = sheet(`<h2>3. Confirm and pay</h2>
     <div class="mt">${kv([['Parking', esc(l.name)], ['Bay', esc(d.stall)], ['Arrive', when(d.start)], ['Until', hm(d.start + d.hours * HOUR)],
       ['Rate', `${rs(l.priceNow)}/hour`], ['Estimated total', rs(total)], ['Pay now (advance)', rs(advance)]])}</div>
     <label class="field mt"><span>Car number plate</span><input class="input" name="vehicle" value="${esc(state.me.vehicle)}" autocapitalize="characters" placeholder="e.g. LEA-4821"></label>
-    <p class="xs muted mt">Demo payment, no real money. You pay for the time you actually park (per 15 minutes) when you leave; the advance comes off.</p>
+    ${methodPicker()}
+    <p class="xs muted mt">Demo payment, no real money. You pay for the time you actually park (per 15 minutes) when you leave; the advance comes off.
+      Cancel free until 1 hour before; Rs 20 within the hour; Rs 50 if you don't arrive within 30 minutes.</p>
     <button class="btn primary block mt" data-pay>${ico('lock')} Pay ${rs(advance)} and book</button>
     <button class="btn block mt" data-close style="border:0">Back</button>`);
+  const method = bindMethods(el);
   el.querySelector('[data-pay]').onclick = async e => {
-    const booking = await busy(e.currentTarget, async () => (await api('/api/bookings', { method: 'POST',
-      body: { lotId: l.id, stall: d.stall, start: d.start, hours: d.hours, vehicle: el.querySelector('[name=vehicle]').value } })).booking);
-    d.stall = null;
+    const m = method();
+    const booking = await busy(e.currentTarget, async () => {
+      if (m !== 'card') e.currentTarget.textContent = `Waiting for ${m === 'jazzcash' ? 'JazzCash' : 'Easypaisa'} approval…`;
+      await fakeApproval(m);
+      return (await api('/api/bookings', { method: 'POST',
+        body: { lotId: l.id, stall: d.stall, start: d.start, hours: d.hours, vehicle: el.querySelector('[name=vehicle]').value, method: m } })).booking;
+    });
+    if (draft[l.id]) draft[l.id].stall = null;
     closeSheet();
-    if (booking) doneSheet(booking);
+    if (booking) { doneSheet(booking); refreshReminders(); }
     else render({ quiet: true }); // someone else may have just taken the bay: show the fresh bay list
   };
+}
+
+function passBuySheet(l) {
+  const el = sheet(`<h2>Monthly pass</h2><p class="sm mt">${esc(l.name)}: park any time for 30 days. Show the pass at the gate, no booking needed.</p>
+    <div class="mt">${kv([['Price', rs(l.monthly)], ['Valid', '30 days from today']])}</div>
+    <label class="field mt"><span>Car number plate</span><input class="input" name="plate" value="${esc(state.me.vehicle)}" autocapitalize="characters" placeholder="e.g. LEA-4821"></label>
+    ${methodPicker()}
+    <p class="xs muted mt">Demo payment, no real money.</p>
+    <button class="btn primary block mt" data-buy>Pay ${rs(l.monthly)}</button>`);
+  const method = bindMethods(el);
+  el.querySelector('[data-buy]').onclick = async e => {
+    const m = method();
+    const p = await busy(e.currentTarget, async () => { await fakeApproval(m);
+      return (await api('/api/passes', { method: 'POST', body: { lotId: l.id, plate: el.querySelector('[name=plate]').value, method: m } })).pass; });
+    if (p) { closeSheet(); passSheet(p); }
+  };
+}
+
+function passSheet(p) {
+  const el = sheet(`<div class="center"><h2>Monthly pass</h2><p class="sm muted mt">${esc(p.lotName)} · ${esc(p.plate)}</p></div>
+    <div class="qr mt" data-qr></div>
+    <div class="mt">${kv([['Status', p.valid ? `<span style="color:var(--green)">Valid · ${p.daysLeft} days left</span>` : '<span style="color:var(--red)">Expired</span>'],
+      ['Valid until', when(p.end)], ['Used', `${p.uses} time${p.uses === 1 ? '' : 's'}`], ['Pass', `<span class="mono">${esc(p.id)}</span>`]])}</div>
+    <p class="sm center mt">Show this at the gate. The guard scans it; no booking needed.</p>`);
+  const box = el.querySelector('[data-qr]');
+  if (window.QRCode && p.pass) new window.QRCode(box, { text: JSON.stringify({ t: 'parkease-pass', id: p.id, s: p.pass }), width: 220, height: 220, correctLevel: window.QRCode.CorrectLevel.M });
+  else box.innerHTML = `<p class="mono b">${esc(p.id)}</p>`;
 }
 
 function doneSheet(b) {
@@ -255,22 +358,41 @@ async function mapScreen() {
 
 // ------------------------------------------------------------ Bookings
 let bookTab = 'now';
+const bookSeg = (up = 'Upcoming', past = 'Past') => `<div class="seg" role="group">${[['now', up], ['past', past], ['passes', 'Passes']].map(([k, t]) =>
+  `<button data-t="${k}" aria-pressed="${bookTab === k}">${t}</button>`).join('')}</div>`;
+const bindSeg = page => page.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { bookTab = b.dataset.t; render({ quiet: true }); });
+
+async function passesTab() {
+  const { passes } = await api('/api/passes');
+  return {
+    title: 'My bookings',
+    html: `${bookSeg()}<div class="list mt">${passes.length ? passes.map(p => `<button class="card" data-pass="${p.id}">
+        <div class="between"><h3 class="ellipsis grow">${esc(p.lotName)}</h3>${p.valid ? `<span class="badge green">${p.daysLeft} days left</span>` : '<span class="badge gray">Expired</span>'}</div>
+        <p class="sm muted" style="margin-top:4px">Monthly pass · ${esc(p.plate)} · used ${p.uses} time${p.uses === 1 ? '' : 's'}</p></button>`).join('')
+      : `<div class="empty">No monthly passes. Open a parking and tap <b>Get pass</b> to park there every day.</div>`}</div>`,
+    after(page) {
+      bindSeg(page);
+      page.querySelectorAll('[data-pass]').forEach(b => b.onclick = () => passSheet(passes.find(p => p.id === b.dataset.pass)));
+    },
+  };
+}
 
 async function bookings() {
+  if (bookTab === 'passes') return passesTab();
   const { bookings: all } = await api('/api/bookings');
   const now = all.filter(b => b.status === 'active' || b.status === 'confirmed').sort((a, b) => a.start - b.start);
   const past = all.filter(b => b.status === 'completed' || b.status === 'cancelled');
   const shown = bookTab === 'now' ? now : past;
   return {
     title: 'My bookings',
-    html: `<div class="seg" role="group"><button data-t="now" aria-pressed="${bookTab === 'now'}">Upcoming (${now.length})</button><button data-t="past" aria-pressed="${bookTab === 'past'}">Past (${past.length})</button></div>
+    html: `${bookSeg(`Upcoming (${now.length})`, `Past (${past.length})`)}
       <div class="list mt">${shown.length ? shown.map(b => `<button class="card" data-go="booking/${b.id}">
         <div class="between"><h3 class="ellipsis grow">${esc(b.lotName)}</h3>${badge(b.status)}</div>
         <p class="sm muted" style="margin-top:4px">Bay ${esc(b.stall)} · ${when(b.start)}–${hm(b.end)}</p>
         <p class="sm" style="margin-top:4px">${b.status === 'active' ? `Bill so far <b>${rs(b.bill.total)}</b>` : b.status === 'confirmed' ? `Advance paid ${rs(b.paid)} · tap for QR pass` : `Paid ${rs(b.paid)}${b.refunded ? ` · refunded ${rs(b.refunded)}` : ''}`}</p>
       </button>`).join('') : `<div class="empty">${bookTab === 'now' ? `No upcoming bookings.<br><button class="btn primary mt" data-go="find">Find parking</button>` : 'No past bookings yet.'}</div>`}</div>`,
     after(page) {
-      page.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { bookTab = b.dataset.t; render({ quiet: true }); });
+      bindSeg(page);
     },
   };
 }
@@ -310,6 +432,7 @@ async function booking([id]) {
         ${b.status === 'active' ? `<button class="btn green block" data-checkout="${b.id}">${ico('logout')} Check out</button>` : ''}
         ${live && !staff ? `<button class="btn block" data-extend>${ico('clock')} Extend time</button>` : ''}
         ${live && !staff ? `<a class="btn block" href="https://www.google.com/maps/dir/?api=1&destination=${b.lotLat},${b.lotLng}" target="_blank" rel="noopener">${ico('navigation')} Directions</a>` : ''}
+        ${b.status === 'completed' ? `<button class="btn block" data-receipt>${ico('ticket')} Receipt</button>` : ''}
         ${b.status === 'completed' && !staff ? `<button class="btn block" data-review>${ico('star')} Rate this parking</button>` : ''}
         ${b.status === 'confirmed' ? `<button class="btn danger block" data-cancel>Cancel booking</button>` : ''}
         ${staff ? '' : `<button class="btn block" data-report style="border:0">${ico('flag')} Report a problem</button>`}
@@ -355,6 +478,7 @@ async function booking([id]) {
         draw();
         el.querySelector('[data-ok]').onclick = e => busy(e.currentTarget, async () => { await api(`/api/lots/${b.lotId}/reviews`, { method: 'POST', body: { rating, text: el.querySelector('textarea').value } }); closeSheet(); toast('Thanks for your review!'); });
       });
+      page.querySelector('[data-receipt]')?.addEventListener('click', () => receiptSheet(b));
       page.querySelector('[data-report]')?.addEventListener('click', () => reportSheet({ lotId: b.lotId, bookingId: b.id }));
       page.querySelector('[data-checkin]')?.addEventListener('click', () => plateSheet(b));
     },
@@ -362,6 +486,28 @@ async function booking([id]) {
 }
 
 // Staff check-in without the QR: the plate on the car must match the booking.
+const METHOD_NAMES = { jazzcash: 'JazzCash', easypaisa: 'Easypaisa', card: 'Card', online: 'Online', cash: 'Cash', 'walk-in': 'Cash at exit' };
+function receiptSheet(b) {
+  const rows = [['Receipt', b.id], ['Parking', b.lotName], ['Bay', b.stall], ['Car', b.vehicle || '—'], ['Arrived', when(b.checkedIn || b.start)],
+    ['Left', b.checkedOut ? when(b.checkedOut) : '—'], ['Rate', `${rs(b.rate)}/hour`], ['Total', rs(b.total)], ['Paid with', METHOD_NAMES[b.method] || b.method],
+    ...(b.refunded ? [['Refunded', rs(b.refunded)]] : [])];
+  const text = `SMH ParkEase receipt (demo, no real money)\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}`;
+  const el = sheet(`<h2>Receipt</h2><div class="mt">${kv(rows.map(([k, v]) => [k, esc(v)]))}</div>
+    <p class="xs muted mt">Demo receipt. No real money was paid.</p>
+    <button class="btn primary block mt" data-share>${ico('send')} Share receipt</button>`);
+  el.querySelector('[data-share]').onclick = () => shareText('Parking receipt ' + b.id, text);
+}
+
+export async function shareText(title, text) {
+  try {
+    const { Share } = await import('@capacitor/share');
+    await Share.share({ title, text, dialogTitle: title });
+  } catch {
+    try { await navigator.clipboard.writeText(text); toast('Receipt copied. Paste it in WhatsApp or email.'); }
+    catch { toast("Couldn't share on this phone.", 'error'); }
+  }
+}
+
 export function plateSheet(b, after = () => render({ quiet: true })) {
   const el = sheet(`<h2>Check in without the QR</h2><p class="sm muted mt">Type the number plate on the car. It must match the booking${b.vehicle ? '' : ' (this booking has no plate, so scan the QR pass instead)'}.</p>
     <label class="field mt"><span>Number plate on the car</span><input class="input mono" name="plate" autocapitalize="characters" placeholder="e.g. LEA-4821"></label>
@@ -391,5 +537,5 @@ export const driverRoutes = {
   lot: Object.assign(lot, { roles: D }),
   map: Object.assign(mapScreen, { roles: D }),
   bookings: Object.assign(bookings, { roles: D }),
-  booking: Object.assign(booking, { roles: ['driver', 'owner', 'admin'] }),
+  booking: Object.assign(booking, { roles: ['driver', 'owner', 'admin', 'staff'] }),
 };
