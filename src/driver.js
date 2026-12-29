@@ -6,7 +6,7 @@ const D = ['driver'];
 const HOUR = 3600000;
 
 // ------------------------------------------------------------ Find
-let filter = 'all', query = '';
+let filter = 'all', query = '', city = store.get('pe_city') || '';
 
 function lotCard(l) {
   const fav = state.favorites.includes(l.id);
@@ -14,7 +14,7 @@ function lotCard(l) {
     <div class="lot-free ${freeClass(l.available, l.total)}"><b>${l.available}</b><span class="xs">free</span></div>
     <div class="grow">
       <div class="between"><h3 class="ellipsis">${esc(l.name)}</h3>${fav ? `<span style="color:var(--red)" aria-label="Favourite">${ico('heartFill', 18)}</span>` : ''}</div>
-      <p class="sm muted ellipsis">${esc(l.area || l.address)}</p>
+      <p class="sm muted ellipsis">${esc([l.area, l.city].filter(Boolean).join(', ') || l.address)}</p>
       <div class="row wrap mt" style="gap:6px;margin-top:8px">
         <span class="badge gray">${rs(l.priceNow)}/hour</span>
         ${l.rating ? `<span class="badge gray">${ico('starFill', 13)} ${l.rating}</span>` : ''}
@@ -42,14 +42,20 @@ async function parkedBar() {
 async function find() {
   const [{ lots }, bar] = await Promise.all([api('/api/lots'), parkedBar()]);
   const tour = !store.get('pe_tour_done');
+  const cities = [...new Set(lots.map(l => l.city).filter(Boolean))].sort();
+  if (city && !cities.includes(city)) city = '';
   return {
     title: 'Find parking',
     html: `${bar ? bar + '<div class="mt"></div>' : ''}
       ${tour ? `<div class="card" style="background:var(--blue-soft);border-color:#BFD3FF">
         <div class="between"><h3>How it works</h3><button class="icon-btn plain" aria-label="Close tips" data-tour>${ico('x')}</button></div>
         <ol class="sm" style="margin:8px 0 0;padding-left:20px"><li>Pick a parking with free bays.</li><li>Choose your time and a green bay.</li><li>Show your QR pass at the gate.</li><li>Check out when you leave.</li></ol></div><div class="mt"></div>` : ''}
-      <label class="field"><span class="sm" style="position:absolute;left:-9999px">Search</span>
-        <input class="input" type="search" data-q placeholder="Search by name or area" value="${esc(query)}"></label>
+      <div class="row">
+        <label class="grow"><span style="position:absolute;left:-9999px">Search</span>
+          <input class="input" type="search" data-q placeholder="Search by name or area" value="${esc(query)}"></label>
+        <label><span style="position:absolute;left:-9999px">City</span>
+          <select class="input" data-city style="width:auto;max-width:150px">${['', ...cities].map(c => `<option value="${esc(c)}" ${c === city ? 'selected' : ''}>${c || 'All cities'}</option>`).join('')}</select></label>
+      </div>
       <div class="chips mt" role="group" aria-label="Filter">${[['all', 'All'], ['fav', 'Favourites'], ['live', 'Live'], ['ev', 'EV charging'], ['acc', 'Accessible']]
         .map(([k, t]) => `<button class="chip" data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('')}</div>
       <div class="list mt" data-list></div>`,
@@ -57,13 +63,14 @@ async function find() {
       const list = page.querySelector('[data-list]');
       const draw = () => {
         const q = query.toLowerCase();
-        const shown = lots.filter(l => (!q || (l.name + ' ' + l.area + ' ' + l.address).toLowerCase().includes(q))
+        const shown = lots.filter(l => (!city || l.city === city || l.live) && (!q || (l.name + ' ' + l.area + ' ' + l.address + ' ' + (l.city || '')).toLowerCase().includes(q))
           && (filter === 'all' || (filter === 'fav' && state.favorites.includes(l.id)) || (filter === 'live' && l.live) || (filter === 'ev' && l.ev) || (filter === 'acc' && l.accessible)))
           .sort((a, b) => b.live - a.live || (b.available > 0) - (a.available > 0) || b.available - a.available);
         list.innerHTML = shown.length ? shown.map(lotCard).join('') : `<div class="empty">${filter === 'fav' ? 'No favourites yet. Open a parking and tap the heart.' : 'No parking matches.'}</div>`;
       };
       draw();
       page.querySelector('[data-q]').oninput = e => { query = e.target.value; draw(); };
+      page.querySelector('[data-city]').onchange = e => { city = e.target.value; store.set('pe_city', city || null); draw(); };
       page.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; page.querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); });
       page.querySelector('[data-tour]')?.addEventListener('click', e => { store.set('pe_tour_done', true); e.target.closest('.card').remove(); });
       bindCheckout(page);
@@ -87,7 +94,7 @@ async function lot([id]) {
     title: l.name, back: true,
     actions: `<button class="icon-btn plain" data-fav aria-pressed="${fav}" aria-label="${fav ? 'Remove from favourites' : 'Add to favourites'}" style="color:${fav ? 'var(--red)' : 'inherit'}">${ico(fav ? 'heartFill' : 'heart', 22)}</button>`,
     html: `
-      ${l.live ? `<div class="banner blue">${ico('zap', 16)} Bays here are updated live by the ESP32 sensors.</div><div class="mt"></div>` : ''}
+      ${l.live ? `<div class="banner blue">${ico('zap', 16)} Live sensors: park in your booked bay and you're checked in automatically. Leave and you're checked out. The barrier opens when your pass is scanned.</div><div class="mt"></div>` : ''}
       <div class="card">
         <p class="sm muted">${esc(l.address)}</p>
         <div class="row wrap" style="gap:6px;margin-top:10px">
@@ -178,12 +185,12 @@ function doneSheet(b) {
     <div class="qr mt" data-qr></div><p class="sm center mt">Show this QR pass at the gate. It is also in <b>Bookings</b>.</p>
     <p class="xs muted center mono mt">${esc(b.id)}</p>
     <button class="btn primary block mt" data-view>View booking</button>`, { onClose: () => render({ quiet: true }) });
-  drawQR(el.querySelector('[data-qr]'), b.id);
+  drawQR(el.querySelector('[data-qr]'), b);
   el.querySelector('[data-view]').onclick = () => { closeSheet(); go('booking/' + b.id); };
 }
 
-export function drawQR(el, id) {
-  const text = JSON.stringify({ t: 'parkease', id });
+export function drawQR(el, b) {
+  const id = b.id, text = JSON.stringify({ t: 'parkease', id, s: b.pass });
   if (window.QRCode) { el.innerHTML = ''; new window.QRCode(el, { text, width: 220, height: 220, correctLevel: window.QRCode.CorrectLevel.M }); }
   else el.innerHTML = `<p class="mono b">${esc(id)}</p>`;
 }
@@ -204,6 +211,7 @@ function loadMap() {
     .then(() => window.L || loadAsset('script', VENDOR + 'leaflet/leaflet.js'))
     .then(() => window.maplibregl || loadAsset('script', VENDOR + 'maplibre/maplibre-gl.js'))
     .then(() => window.L.maplibreGL || loadAsset('script', VENDOR + 'maplibre/leaflet-maplibre-gl.js'))
+    .then(() => Promise.all([loadAsset('link', VENDOR + 'markercluster/MarkerCluster.css'), window.L.markerClusterGroup || loadAsset('script', VENDOR + 'markercluster/leaflet.markercluster.js')]))
     .catch(e => { mapLoading = null; throw e; });
 }
 
@@ -215,13 +223,18 @@ async function mapScreen() {
     html: '<div id="map" role="application" aria-label="Map of parking"></div><div class="map-card card" data-card hidden></div>',
     after(page) {
       const L = window.L;
-      const map = L.map('map', { zoomControl: false }).setView([31.52, 74.35], 12);
+      const map = L.map('map', { zoomControl: false, maxZoom: 19 }).setView([31.52, 74.35], 12);
       try { L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/liberty' }).addTo(map); } catch { toast('Street map needs a newer phone (WebGL). Pins still work.', 'error'); }
       map.attributionControl.addAttribution('<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>');
       const card = page.querySelector('[data-card]');
+      // Nearby parkings group into one pin with their total free bays; tap it to zoom in.
+      const group = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 50,
+        iconCreateFunction: c => { const free = c.getAllChildMarkers().reduce((n, m) => n + m.options.free, 0);
+          return L.divIcon({ className: '', html: `<div class="pin cluster">${free}<small>${c.getChildCount()} lots</small></div>`, iconSize: [52, 40], iconAnchor: [26, 20] }); } });
+      map.addLayer(group);
       lots.forEach(l => {
         const icon = L.divIcon({ className: '', html: `<div class="pin ${l.live ? 'live' : freeClass(l.available, l.total)}">${l.available}</div>`, iconSize: [34, 30], iconAnchor: [17, 15] });
-        L.marker([l.lat, l.lng], { icon, title: `${l.name}: ${l.available} free`, keyboard: true }).addTo(map).on('click', () => {
+        L.marker([l.lat, l.lng], { icon, title: `${l.name}: ${l.available} free`, keyboard: true, free: l.available }).addTo(group).on('click', () => {
           card.hidden = false;
           card.innerHTML = `<div class="between"><div class="grow"><h3 class="ellipsis">${esc(l.name)}</h3><p class="sm muted">${l.available} of ${l.total} free · ${rs(l.priceNow)}/hour</p></div>
             <button class="icon-btn plain" aria-label="Close" data-x>${ico('x')}</button></div><button class="btn primary block mt" data-go="lot/${l.id}">Open and book</button>`;
@@ -296,7 +309,7 @@ async function booking([id]) {
         ${staff && b.status === 'confirmed' ? `<button class="btn green block" data-checkin>${ico('checkCircle')} Check in (car arrived)</button>` : ''}
         ${b.status === 'active' ? `<button class="btn green block" data-checkout="${b.id}">${ico('logout')} Check out</button>` : ''}
         ${live && !staff ? `<button class="btn block" data-extend>${ico('clock')} Extend time</button>` : ''}
-        ${live && !staff ? `<a class="btn block" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.lotName)}" target="_blank" rel="noopener">${ico('navigation')} Directions</a>` : ''}
+        ${live && !staff ? `<a class="btn block" href="https://www.google.com/maps/dir/?api=1&destination=${b.lotLat},${b.lotLng}" target="_blank" rel="noopener">${ico('navigation')} Directions</a>` : ''}
         ${b.status === 'completed' && !staff ? `<button class="btn block" data-review>${ico('star')} Rate this parking</button>` : ''}
         ${b.status === 'confirmed' ? `<button class="btn danger block" data-cancel>Cancel booking</button>` : ''}
         ${staff ? '' : `<button class="btn block" data-report style="border:0">${ico('flag')} Report a problem</button>`}
@@ -305,11 +318,19 @@ async function booking([id]) {
       <div class="card mt">${b.history.slice().reverse().map(h => `<div class="kv"><span class="sm">${esc(h.text)}</span><span class="xs muted" style="white-space:nowrap">${when(h.at)}</span></div>`).join('')}</div>`,
     after(page) {
       const qr = page.querySelector('[data-qr]');
-      if (qr) drawQR(qr, b.id);
+      if (qr) drawQR(qr, b);
       bindCheckout(page);
       if (b.status === 'active') setTimeout(() => location.hash.endsWith(b.id) && !document.querySelector('.sheet-bg') && render({ quiet: true }), 60000);
       page.querySelector('[data-cancel]')?.addEventListener('click', async e => {
         const q = b.cancel;
+        if (staff) {
+          const el = sheet(`<h2>Cancel ${esc(b.userName || 'this')}'s booking?</h2><p class="sm mt">The driver gets the full ${rs(b.paid)} back and no fee.</p>
+            <label class="field mt"><span>Reason for the driver</span><input class="input" name="reason" maxlength="200" placeholder="e.g. Bay closed for repairs"></label>
+            <div class="row mt"><button class="btn grow" data-close>Back</button><button class="btn danger grow" data-ok>Cancel booking</button></div>`);
+          el.querySelector('[data-ok]').onclick = ev => busy(ev.currentTarget, async () => {
+            await api(`/api/bookings/${b.id}/cancel`, { method: 'POST', body: { reason: el.querySelector('input').value } }); closeSheet(); toast('Cancelled. The driver was refunded and told.'); render({ quiet: true }); });
+          return;
+        }
         if (!await confirmSheet({ title: 'Cancel this booking?', ok: 'Cancel booking', danger: true, body: `<p>${esc(q.rule)}</p><div class="mt">${kv([['Fee', rs(q.fee)], ['Refund', rs(q.refund)]])}</div>` })) return;
         busy(e.target, async () => { await api(`/api/bookings/${b.id}/cancel`, { method: 'POST' }); toast('Booking cancelled. Bay released.'); render({ quiet: true }); });
       });
@@ -335,10 +356,20 @@ async function booking([id]) {
         el.querySelector('[data-ok]').onclick = e => busy(e.currentTarget, async () => { await api(`/api/lots/${b.lotId}/reviews`, { method: 'POST', body: { rating, text: el.querySelector('textarea').value } }); closeSheet(); toast('Thanks for your review!'); });
       });
       page.querySelector('[data-report]')?.addEventListener('click', () => reportSheet({ lotId: b.lotId, bookingId: b.id }));
-      page.querySelector('[data-checkin]')?.addEventListener('click', e => busy(e.currentTarget, async () => {
-        await api(`/api/bookings/${b.id}/checkin`, { method: 'POST' }); toast('Checked in. The bill starts now.'); render({ quiet: true }); }));
+      page.querySelector('[data-checkin]')?.addEventListener('click', () => plateSheet(b));
     },
   };
+}
+
+// Staff check-in without the QR: the plate on the car must match the booking.
+export function plateSheet(b, after = () => render({ quiet: true })) {
+  const el = sheet(`<h2>Check in without the QR</h2><p class="sm muted mt">Type the number plate on the car. It must match the booking${b.vehicle ? '' : ' (this booking has no plate, so scan the QR pass instead)'}.</p>
+    <label class="field mt"><span>Number plate on the car</span><input class="input mono" name="plate" autocapitalize="characters" placeholder="e.g. LEA-4821"></label>
+    <button class="btn green block mt" data-ok>Check in</button>`);
+  el.querySelector('[data-ok]').onclick = e => busy(e.currentTarget, async () => {
+    await api(`/api/bookings/${b.id}/checkin`, { method: 'POST', body: { plate: el.querySelector('input').value } });
+    closeSheet(); toast(`Checked in: bay ${b.stall}. The bill starts now.`); after();
+  });
 }
 
 export function reportSheet(ctx = {}) {

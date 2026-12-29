@@ -37,6 +37,7 @@ export async function render({ quiet = false } = {}) {
     window.scrollTo(0, scroll);
   } catch (e) {
     if (seq !== renderSeq || !state.me) return;
+    console.error(e);
     shell(route, `<div class="empty"><p>${esc(e.message)}</p><button class="btn mt" data-retry>${ico('refresh')} Try again</button></div>`, { title: 'Problem' });
     $('[data-retry]').onclick = () => render();
   }
@@ -48,7 +49,7 @@ function shell(route, html, { title = '', back = false, actions = '' } = {}) {
   app.innerHTML = `
     <header class="topbar">
       ${back ? `<button class="icon-btn plain" aria-label="Back" data-back>${ico('arrowLeft', 22)}</button>` : ''}
-      <h1 class="ellipsis">${esc(title)}</h1>${actions}
+      <h1>${esc(title)}</h1>${actions}
       <button class="icon-btn plain" aria-label="Notifications${state.unread ? `, ${state.unread} unread` : ''}" data-go="notifications" style="position:relative">${ico('bell', 22)}${state.unread ? `<span class="dot" style="top:4px;right:2px;margin:0">${state.unread}</span>` : ''}</button>
     </header>
     ${offline ? '<div class="page" style="padding-bottom:0"><div class="banner">Offline. Showing what was saved on this phone.</div></div>' : ''}
@@ -103,7 +104,7 @@ setLoggedOutHandler(msg => { state.me = null; renderAuth(msg || 'Please log in a
 function renderAuth(notice = '', mode = 'login') {
   const signup = mode === 'signup';
   app.innerHTML = `<main class="auth">
-    <img class="auth-logo" src="icon-512.png" alt="" width="108" height="108">
+    <img class="auth-logo" src="icon-512.png" alt="" width="108" height="108" data-logo>
     <h1 class="center">${signup ? 'Create your account' : 'Welcome to SMH ParkEase'}</h1>
     <p class="center muted mt">${signup ? 'Book parking or list your own parking.' : 'Find parking, book your bay, drive easy.'}</p>
     ${notice ? `<div class="banner mt" role="alert">${esc(notice)}</div>` : ''}
@@ -123,14 +124,13 @@ function renderAuth(notice = '', mode = 'login') {
       <button class="btn primary block" type="submit">${signup ? 'Create account' : 'Log in'}</button>
     </form>
     <button class="btn block mt" data-mode style="border:0;background:none;color:var(--blue)">${signup ? 'I already have an account' : 'New here? Create an account'}</button>
-    ${signup ? '' : `<div class="hr"></div>
+    ${signup ? '' : `<div data-demo-box hidden><div class="hr"></div>
       <p class="sm muted center">Try the demo (password demo123)</p>
       <div class="demo mt">
         <button data-demo="demo@parkease.pk">${ico('car', 22)}Driver</button>
         <button data-demo="owner@parkease.pk">${ico('building', 22)}Owner</button>
         <button data-demo="admin@parkease.pk">${ico('shield', 22)}Admin</button>
-      </div>`}
-    <button class="btn block mt xs" data-server style="border:0;background:none;color:var(--muted);min-height:40px">Server: ${esc(serverUrl().replace(/^https?:\/\//, ''))}</button>
+      </div></div>`}
   </main>`;
   const form = $('form');
   let role = 'driver';
@@ -145,7 +145,11 @@ function renderAuth(notice = '', mode = 'login') {
     e.currentTarget.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
   };
   $('[data-mode]').onclick = () => renderAuth('', signup ? 'login' : 'signup');
-  $('[data-server]').onclick = serverSheet;
+  // Testers only: tap the logo 7 times to change the server address.
+  let taps = 0;
+  $('[data-logo]').onclick = () => { if (++taps === 7) { taps = 0; serverSheet(); } };
+  // Demo buttons show only while the server is in demo mode (PARKEASE_ALLOW_RESET=1).
+  if (!signup) api('/api/rev').then(r => { const box = $('[data-demo-box]'); if (box && r.demo) box.hidden = false; }).catch(() => {});
   const enter = async user => { state.me = user; await loadMe(); toast(`Welcome, ${user.name.split(' ')[0]}!`); go(TABS[user.role][0][0]); render(); };
   form.onsubmit = e => {
     e.preventDefault();
@@ -192,7 +196,6 @@ async function accountScreen() {
         ${[['notifications', 'bell', 'Notifications'], ['help', 'info', 'Help: how ParkEase works'], ...(u.role === 'driver' ? [['issues', 'flag', 'My reported problems']] : [])]
           .map(([r, i, t]) => `<button class="row btn block" data-go="${r}" style="border:0;justify-content:flex-start;padding:0">${ico(i)}<span class="grow" style="text-align:left">${t}</span>${ico('chevronRight')}</button>`).join('')}
         <button class="row btn block" data-pw style="border:0;justify-content:flex-start;padding:0">${ico('lock')}<span class="grow" style="text-align:left">Change password</span>${ico('chevronRight')}</button>
-        <button class="row btn block" data-server style="border:0;justify-content:flex-start;padding:0">${ico('database')}<span class="grow" style="text-align:left">Server</span><span class="xs muted">${esc(serverUrl().replace(/^https?:\/\//, ''))}</span></button>
       </div>
       ${u.role === 'admin' ? `<div class="card mt"><h3>Demo tools</h3><p class="sm muted mt">Put all demo users, lots and bookings back as they were. Everyone will have to log in again.</p>
         <button class="btn danger block mt" data-reset>${ico('refresh')} Reset demo data</button></div>` : ''}
@@ -203,7 +206,6 @@ async function accountScreen() {
         e.preventDefault();
         busy(e.target.querySelector('button'), async () => { await api('/api/me', { method: 'PATCH', body: Object.fromEntries(new FormData(e.target)) }); await loadMe(); toast('Saved.'); render({ quiet: true }); });
       };
-      page.querySelector('[data-server]').onclick = serverSheet;
       page.querySelector('[data-logout]').onclick = async () => { await logout(); state.me = null; location.hash = ''; renderAuth(); };
       page.querySelector('[data-pw]').onclick = () => {
         const el = sheet(`<h2>Change password</h2><form class="stack mt">

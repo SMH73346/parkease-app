@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { state, go, render } from './app.js';
-import { reportSheet } from './driver.js';
+import { reportSheet, plateSheet } from './driver.js';
 import { esc, ico, rs, hm, when, ago, toast, sheet, closeSheet, busy, confirmSheet, kv, badge, freeClass } from './ui.js';
 
 const O = ['owner'], A = ['admin'], OA = ['owner', 'admin'];
@@ -61,7 +61,8 @@ function lotForm(l) {
     ${l ? '' : '<p class="sm muted mt">The admin checks new parking before drivers can see it.</p>'}
     <form class="stack mt">
       <label class="field"><span>Name</span><input class="input" name="name" value="${v('name')}" required maxlength="80"></label>
-      <label class="field"><span>Area</span><input class="input" name="area" value="${v('area')}" placeholder="e.g. Gulberg III, Lahore"></label>
+      <div class="row"><label class="field grow"><span>City</span><input class="input" name="city" value="${v('city')}" placeholder="e.g. Peshawar" required></label>
+        <label class="field grow"><span>Area</span><input class="input" name="area" value="${v('area')}" placeholder="e.g. Hayatabad"></label></div>
       <label class="field"><span>Full address</span><input class="input" name="address" value="${v('address')}" required></label>
       <div class="row"><label class="field grow"><span>Price per hour (Rs)</span><input class="input" name="price" type="number" inputmode="numeric" min="10" max="5000" value="${l?.price ?? 100}" required></label>
         ${l ? '' : `<label class="field grow"><span>Number of bays</span><input class="input" name="stalls" type="number" inputmode="numeric" min="1" max="200" value="20" required></label>`}</div>
@@ -157,24 +158,28 @@ let stream = null;
 const stopCamera = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };
 window.addEventListener('hashchange', stopCamera);
 
-function bookingIdFrom(text) {
-  try { const o = JSON.parse(text); if (o && o.id) return String(o.id); } catch { /* not JSON: a typed booking ID */ }
-  return String(text).trim().toUpperCase();
+// A scanned pass is {"t":"parkease","id":"PK-…","s":"<signature>"}; a typed booking number has no signature.
+function passFrom(text) {
+  try { const o = JSON.parse(text); if (o && o.id) return { id: String(o.id), sig: o.s ? String(o.s) : '' }; } catch { /* typed booking number */ }
+  return { id: String(text).trim().toUpperCase(), sig: '' };
 }
 
 async function showScanned(raw) {
-  const id = bookingIdFrom(raw);
+  const { id, sig } = passFrom(raw);
   try {
     const { booking: b } = await api('/api/bookings/' + encodeURIComponent(id));
     const ok = b.status === 'confirmed';
     const el = sheet(`<div class="center" style="color:${ok ? 'var(--green)' : 'var(--red)'}">${ico(ok ? 'checkCircle' : 'alert', 44)}</div>
       <h2 class="center">${ok ? 'Valid pass' : b.status === 'active' ? 'Already checked in' : b.status === 'cancelled' ? 'Booking cancelled' : 'Booking finished'}</h2>
       <div class="mt">${kv([['Driver', esc(b.userName || '')], ['Parking', esc(b.lotName)], ['Bay', esc(b.stall)], ['Time', `${when(b.start)}–${hm(b.end)}`], ['Car', esc(b.vehicle) || '—'], ['Booking', `<span class="mono">${esc(b.id)}</span>`]])}</div>
-      ${ok ? '<button class="btn green block mt" data-in>Check in and open gate</button>' : '<p class="sm mt center">Do not let this car in on this pass.</p>'}
+      ${ok ? (sig ? '<button class="btn green block mt" data-in>Check in and open gate</button>'
+        : `<p class="sm mt center">Typed booking number: check the car's plate before letting it in.</p><button class="btn green block mt" data-plate>Check the plate</button>`)
+        : '<p class="sm mt center">Do not let this car in on this pass.</p>'}
       <button class="btn block mt" data-close>Scan another</button>`, { onClose: () => render({ quiet: true }) });
     el.querySelector('[data-in]')?.addEventListener('click', e => busy(e.currentTarget, async () => {
-      await api(`/api/bookings/${b.id}/checkin`, { method: 'POST' }); closeSheet(); toast(`Checked in: bay ${b.stall}. The bill starts now.`);
+      await api(`/api/bookings/${b.id}/checkin`, { method: 'POST', body: { sig } }); closeSheet(); toast(`Checked in: bay ${b.stall}. The bill starts now.`);
     }));
+    el.querySelector('[data-plate]')?.addEventListener('click', () => plateSheet(b, () => {}));
   } catch (e) { toast(e.status === 404 ? `No booking ${id} at your parking.` : e.message, 'error'); }
 }
 
