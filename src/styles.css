@@ -130,3 +130,4 @@ textarea.input { min-height: 96px; resize: vertical; }
 [dir="rtl"] .mono, [dir="rtl"] input[type="email"], [dir="rtl"] .bay { direction: ltr; }
 .lang-btn { position: absolute; top: calc(12px + var(--top)); right: 16px; min-height: 40px; }
 [dir="rtl"] .lang-btn { right: auto; left: 16px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

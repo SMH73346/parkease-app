@@ -61,9 +61,9 @@ async function find() {
         <ol class="sm" style="margin:8px 0 0;padding-left:20px"><li>Pick a parking with free bays.</li><li>Choose your time and a green bay.</li><li>Show your QR pass at the gate.</li><li>Check out when you leave.</li></ol></div><div class="mt"></div>` : ''}
       <button class="btn primary block" data-parknear>${ico('zap')} Park now near me</button>
       <div class="row mt">
-        <label class="grow"><span style="position:absolute;left:-9999px">Search</span>
+        <label class="grow"><span class="sr-only">Search</span>
           <input class="input" type="search" data-q placeholder="Search by name or area" value="${esc(query)}"></label>
-        <label><span style="position:absolute;left:-9999px">City</span>
+        <label><span class="sr-only">City</span>
           <select class="input" data-city style="width:auto;max-width:150px">${['', ...cities].map(c => `<option value="${esc(c)}" ${c === city ? 'selected' : ''}>${c || 'All cities'}</option>`).join('')}</select></label>
       </div>
       <div class="chips mt" role="group" aria-label="Filter">${[['all', 'All'], ['near', 'Near me'], ['fav', 'Favourites'], ['live', 'Live'], ['ev', 'EV charging'], ['acc', 'Accessible']]
