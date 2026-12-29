@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SMH ParkEase</string>
+    <string name="title_activity_main">SMH ParkEase</string>
+    <string name="package_name">com.smh.parkease</string>
+    <string name="custom_url_scheme">com.smh.parkease</string>
+</resources>

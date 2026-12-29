@@ -1,0 +1,6 @@
+{
+  "appId": "com.smh.parkease",
+  "appName": "SMH ParkEase",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false }
+}
