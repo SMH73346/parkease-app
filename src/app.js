@@ -5,6 +5,7 @@ import { staffRoutes, staffSection } from './staff.js';
 import { setupReminders, syncReminders } from './notify.js';
 import { lang, setLang } from './i18n.js';
 import { maybeTour, showTour } from './tour.js';
+import { reportRoutes } from './reports.js';
 
 export const state = { me: null, favorites: [], unread: 0, rev: 0 };
 
@@ -15,7 +16,7 @@ const TABS = {
   admin: [['dash', 'Home', 'dashboard'], ['approvals', 'Approvals', 'checkCircle'], ['users', 'Users', 'users'], ['issues', 'Issues', 'flag'], ['account', 'Account', 'user']],
 };
 
-const routes = { ...driverRoutes, ...staffRoutes, account: accountScreen, help: helpScreen, notifications: notificationsScreen };
+const routes = { ...driverRoutes, ...staffRoutes, ...reportRoutes, account: accountScreen, help: helpScreen, notifications: notificationsScreen };
 
 const app = document.getElementById('app');
 
@@ -208,7 +209,7 @@ async function accountScreen() {
         <button class="btn primary block">Save</button>
       </form>
       <div class="card mt list" style="padding:6px 16px">
-        ${[['notifications', 'bell', 'Notifications'], ['help', 'info', 'Help: how ParkEase works'], ...(u.role === 'driver' ? [['issues', 'flag', 'My reported problems']] : [])]
+        ${[['notifications', 'bell', 'Notifications'], ['reports', 'chart', u.role === 'staff' ? "Today's shift report" : 'Reports and export'], ['help', 'info', 'Help: how ParkEase works'], ...(u.role === 'driver' ? [['issues', 'flag', 'My reported problems']] : [])]
           .map(([r, i, t]) => `<button class="row btn block" data-go="${r}" style="border:0;justify-content:flex-start;padding:0">${ico(i)}<span class="grow" style="text-align:left">${t}</span>${ico('chevronRight')}</button>`).join('')}
         <button class="row btn block" data-tour-again style="border:0;justify-content:flex-start;padding:0">${ico('play')}<span class="grow" style="text-align:left">Restart tutorial</span>${ico('chevronRight')}</button>
         <button class="row btn block" data-pw style="border:0;justify-content:flex-start;padding:0">${ico('lock')}<span class="grow" style="text-align:left">Change password</span>${ico('chevronRight')}</button>
@@ -219,7 +220,7 @@ async function accountScreen() {
       ${u.role === 'admin' ? `<div class="card mt"><h3>Demo tools</h3><p class="sm muted mt">Put all demo users, lots and bookings back as they were. Everyone will have to log in again.</p>
         <button class="btn danger block mt" data-reset>${ico('refresh')} Reset demo data</button></div>` : ''}
       <button class="btn block mt danger" data-logout>${ico('logout')} Log out</button>
-      <p class="xs muted center mt">SMH ParkEase 1.3 · All payments are simulated</p>`,
+      <p class="xs muted center mt">SMH ParkEase 1.4 · All payments are simulated</p>`,
     after(page) {
       page.querySelector('[data-profile]').onsubmit = e => {
         e.preventDefault();
@@ -274,6 +275,8 @@ async function helpScreen() {
     staff: [['qr', 'Scan passes', 'Scan tab → point the camera at the QR pass or monthly pass, then Check in.'], ['car', 'Walk-in cars', 'Scan tab → Walk-in car: pick a free bay and type the plate. The bill runs until check-out.'],
       ['logout', 'Car leaving', 'Bookings tab → open the booking → Check out. Walk-ins pay the bill in cash.'], ['alert', 'Not valid?', 'A red sign means do not let the car in on that pass.']],
   }[role];
+  steps.push(['chart', role === 'staff' ? 'Shift report' : 'Reports', role === 'staff' ? "Account → Today's shift report lists every car in and out today. Export it as CSV or PDF."
+    : 'Account → Reports and export: pick dates and filters, see the totals, then export a CSV (Excel) or PDF.']);
   return {
     title: 'Help', back: true,
     html: `<div class="list">${steps.map(([i, t, d], n) => `<div class="card row" style="align-items:flex-start"><div class="icon-btn" style="background:var(--blue-soft);color:var(--blue);border:0">${ico(i, 22)}</div>

@@ -29,6 +29,7 @@ async function dash() {
         <div class="stat"><span class="xs muted">Paid, last 30 days</span><b>${rs(s.revenue30)}</b></div>
         <div class="stat"><span class="xs muted">${isAdmin() ? 'Users' : 'Cancelled'}</span><b>${isAdmin() ? s.users : s.cancelled}</b></div>
       </div>
+      <button class="card between mt" data-go="reports"><span class="row">${ico('chart')}<span><b>Reports and export</b><br><span class="xs muted">Earnings, bookings and per-parking totals as CSV or PDF</span></span></span>${ico('chevronRight')}</button>
       <h2 class="mt">Bays right now</h2>
       <div class="list mt">${lots.filter(l => l.approval === 'approved').slice(0, isAdmin() ? 10 : 50).map(l => `<button class="card lot" data-go="mylot/${l.id}">
         <div class="lot-free ${freeClass(l.available, l.total)}"><b>${l.available}</b><span class="xs">free</span></div>

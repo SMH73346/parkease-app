@@ -1103,6 +1103,109 @@ def occupancy(lot_id):
     return jsonify(grid=grid, bays=bays, busiest=dict(day=best[0], hour=best[1], share=grid[best[0]][best[1]]))
 
 
+# ---------------------------------------------------------------- reports (in-app view + CSV export)
+REPORT_ROWS = 500  # rows sent for the screen and the PDF table; the CSV always has every row
+CSV_COLS = ["Booking", "Date", "Arrived", "Left", "Parking", "City", "Bay", "Car", "Driver", "Method", "Status", "Rate", "Total", "Paid", "Refunded", "Fee"]
+
+
+def report_scope():
+    """WHERE clause + args for the bookings this user may see, after the filters in the address."""
+    u, a = g.user, request.args
+    try:
+        t = now_ms()
+        start = int(a.get("from") or t - 30 * DAY)
+        end = int(a.get("to") or t)
+    except ValueError:
+        raise ApiError("'from' and 'to' must be numbers.")
+    if u["role"] == "staff":  # gate staff get today's shift log only
+        lt = time.localtime(t / 1000)
+        start, end = t - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec) * 1000, t
+    where, args = ["b.start>=?", "b.start<?"], [start, end]
+    if u["role"] == "driver":
+        where.append("b.user_id=?"); args.append(u["id"])
+    elif u["role"] in ("owner", "staff"):
+        where.append("l.owner_id=?"); args.append(boss(u))
+    if a.get("lot"):
+        where.append("b.lot_id=?"); args.append(a["lot"])
+    if a.get("owner") and u["role"] == "admin":
+        where.append("l.owner_id=?"); args.append(a["owner"])
+    if a.get("city") and u["role"] == "admin":
+        where.append("json_extract(l.data,'$.city')=?"); args.append(a["city"])
+    if a.get("status"):
+        if a["status"] not in ("confirmed", "active", "completed", "cancelled"):
+            raise ApiError("Unknown status.")
+        where.append("b.status=?"); args.append(a["status"])
+    if a.get("method"):
+        if a["method"] not in METHODS:
+            raise ApiError("Unknown payment method.")
+        where.append("b.method=?"); args.append(a["method"])
+    return " AND ".join(where), args, start, end
+
+
+REPORT_FROM = "FROM bookings b JOIN lots l ON l.id=b.lot_id JOIN users u ON u.id=b.user_id WHERE "
+
+
+def report_row(r):
+    return dict(id=r["id"], start=r["start"], checkedIn=r["checked_in"], checkedOut=r["checked_out"], lotId=r["lot_id"], lotName=r["lot_name"], city=r["city"],
+                stall=r["stall"], vehicle=r["vehicle"], userName="Walk-in" if r["method"] == "walk-in" else r["user_name"], method=r["method"], status=r["status"],
+                rate=r["rate"], total=r["total"], paid=r["paid"], refunded=r["refunded"], cancelFee=r["cancel_fee"])
+
+
+@app.get("/api/reports")
+@auth()
+def reports():
+    """Totals, earnings per day and per lot, and the newest rows for the chosen range. ?format=csv returns every row as a CSV file."""
+    where, args, start, end = report_scope()
+    cols = "b.*, json_extract(l.data,'$.name') AS lot_name, json_extract(l.data,'$.city') AS city, u.name AS user_name "
+    if request.args.get("format") == "csv":
+        import csv, io
+        out = io.StringIO()
+        w = csv.writer(out)
+        w.writerow(CSV_COLS)
+        stamp = lambda ms: time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000)) if ms else ""
+        for r in db().execute("SELECT " + cols + REPORT_FROM + where + " ORDER BY b.start DESC", args):
+            x = report_row(r)
+            w.writerow([x["id"], stamp(x["start"]), stamp(x["checkedIn"]), stamp(x["checkedOut"]), x["lotName"], x["city"] or "", x["stall"], x["vehicle"],
+                        x["userName"], METHODS.get(x["method"], x["method"]), x["status"], x["rate"], x["total"], x["paid"], x["refunded"], x["cancelFee"]])
+        name = f"parkease-report-{time.strftime('%Y%m%d', time.localtime(start / 1000))}-{time.strftime('%Y%m%d', time.localtime(end / 1000))}.csv"
+        return app.response_class("\ufeff" + out.getvalue(), mimetype="text/csv",  # BOM: Excel then shows Urdu names and the Rs sign correctly
+                                  headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    s = q1("SELECT COUNT(*), SUM(b.status='completed'), SUM(b.status='cancelled'), SUM(b.status='active'), SUM(b.status='confirmed'), COALESCE(SUM(b.paid),0), "
+           "COALESCE(SUM(b.refunded),0), SUM(b.method='walk-in'), SUM(b.method='pass') " + REPORT_FROM + where, *args)
+    days = q("SELECT date(b.start/1000,'unixepoch','localtime') AS d, COUNT(*), COALESCE(SUM(b.paid),0) " + REPORT_FROM + where + " GROUP BY d ORDER BY d", *args)
+    lots_ = q("SELECT b.lot_id, json_extract(l.data,'$.name'), json_extract(l.data,'$.city'), COUNT(*), COALESCE(SUM(b.paid),0) " + REPORT_FROM + where +
+              " GROUP BY b.lot_id ORDER BY 5 DESC", *args)
+    rows = q("SELECT " + cols + REPORT_FROM + where + f" ORDER BY b.start DESC LIMIT {REPORT_ROWS}", *args)
+    u = g.user
+    # monthly passes sold in the range (staff see none: they don't handle money)
+    pw, pa = "p.created>=? AND p.created<?", [start, end]
+    if u["role"] == "driver":
+        pw += " AND p.user_id=?"; pa.append(u["id"])
+    elif u["role"] == "owner":
+        pw += " AND l.owner_id=?"; pa.append(u["id"])
+    if request.args.get("lot"):
+        pw += " AND p.lot_id=?"; pa.append(request.args["lot"])
+    if u["role"] == "admin" and request.args.get("owner"):
+        pw += " AND l.owner_id=?"; pa.append(request.args["owner"])
+    if u["role"] == "admin" and request.args.get("city"):
+        pw += " AND json_extract(l.data,'$.city')=?"; pa.append(request.args["city"])
+    # passes have no booking status or payment method, so those filters leave them out
+    ps = (0, 0) if u["role"] == "staff" or request.args.get("status") or request.args.get("method") else q1(f"SELECT COUNT(*), COALESCE(SUM(p.price),0) FROM passes p JOIN lots l ON l.id=p.lot_id WHERE {pw}", *pa)
+    if u["role"] == "admin":
+        options = dict(owners=[dict(id=r[0], name=r[1], business=r[2]) for r in q("SELECT id, name, business FROM users WHERE role='owner' ORDER BY name")],
+                       cities=[r[0] for r in q("SELECT DISTINCT json_extract(data,'$.city') FROM lots WHERE json_extract(data,'$.city') IS NOT NULL ORDER BY 1")])
+    elif u["role"] == "owner":
+        options = dict(lots=[dict(id=r[0], name=json.loads(r[1])["name"]) for r in q("SELECT id, data FROM lots WHERE owner_id=? ORDER BY created", u["id"])])
+    else:
+        options = {}
+    return jsonify(start=start, end=end, rowCount=s[0], rowLimit=REPORT_ROWS, options=options,
+                   summary=dict(bookings=s[0], completed=s[1] or 0, cancelled=s[2] or 0, active=s[3] or 0, upcoming=s[4] or 0, earnings=s[5], refunds=s[6],
+                                walkIns=s[7] or 0, passEntries=s[8] or 0, passesSold=ps[0], passSales=ps[1]),
+                   perDay=[dict(day=r[0], bookings=r[1], earnings=r[2]) for r in days],
+                   perLot=[dict(id=r[0], name=r[1], city=r[2], bookings=r[3], earnings=r[4]) for r in lots_],
+                   rows=[report_row(r) for r in rows])
+
+
 # ---------------------------------------------------------------- issues, notifications, admin
 @app.get("/api/issues")
 @auth()

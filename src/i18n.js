@@ -3,6 +3,17 @@
 import { store } from './api.js';
 
 const UR = {
+  // reports
+  'Reports': 'رپورٹس', 'Reports and export': 'رپورٹس اور ایکسپورٹ', "Today's shift report": 'آج کی شفٹ رپورٹ', 'Today': 'آج', '7 days': '7 دن', '30 days': '30 دن',
+  'This month': 'اس مہینے', 'Last month': 'پچھلے مہینے', 'All time': 'شروع سے اب تک', 'Custom': 'اپنی مرضی', 'From': 'سے', 'To': 'تک', 'Filters': 'فلٹر',
+  'Parking': 'پارکنگ', 'City': 'شہر', 'Status': 'حالت', 'Payment': 'ادائیگی', 'All statuses': 'تمام حالتیں', 'All payments': 'تمام ادائیگیاں',
+  'All owners': 'تمام مالکان', 'All my parking': 'میری تمام پارکنگز', 'Completed': 'مکمل', 'Upcoming': 'آنے والی', 'Cancelled': 'منسوخ',
+  'Earnings': 'آمدنی', 'Spent': 'خرچ', 'Refunds': 'واپسی', 'Walk-ins': 'بغیر بکنگ گاڑیاں', 'Pass entries': 'پاس سے داخلے',
+  'Monthly passes sold': 'فروخت شدہ ماہانہ پاس', 'Monthly passes bought': 'خریدے گئے ماہانہ پاس', 'Pass sales': 'پاس کی فروخت', 'Pass cost': 'پاس کا خرچ',
+  'Earnings per day': 'روزانہ آمدنی', 'Spent per day': 'روزانہ خرچ', 'Earnings per month': 'ماہانہ آمدنی', 'Spent per month': 'ماہانہ خرچ',
+  'Per parking': 'ہر پارکنگ کا حساب', 'Export CSV': 'CSV ایکسپورٹ', 'Export PDF': 'PDF ایکسپورٹ', 'Latest bookings': 'تازہ ترین بکنگز',
+  'No bookings match.': 'کوئی بکنگ نہیں ملی۔', 'No bookings in this range.': 'اس مدت میں کوئی بکنگ نہیں۔',
+  'Earnings, bookings and per-parking totals as CSV or PDF': 'آمدنی، بکنگز اور ہر پارکنگ کا حساب CSV یا PDF میں',
   // tabs and titles
   'Find': 'تلاش', 'Map': 'نقشہ', 'Bookings': 'بکنگز', 'Account': 'اکاؤنٹ', 'Home': 'ہوم', 'Lots': 'پارکنگز', 'Scan': 'اسکین',
   'Approvals': 'منظوریاں', 'Users': 'صارفین', 'Issues': 'مسائل', 'Find parking': 'پارکنگ تلاش کریں', 'My bookings': 'میری بکنگز',
@@ -100,6 +111,7 @@ const UR = {
 
 // Texts with numbers in them.
 const PATTERNS = [
+  [/^Showing 20 of ([\d,]+)\. Export to get them all\.$/, '$1 میں سے 20 دکھائی گئیں۔ سب کے لیے ایکسپورٹ کریں۔'],
   [/^(\d+) of (\d+) free$/, '$2 میں سے $1 خالی'],
   [/^Rs ([\d,]+)\/hour$/, '$1 روپے فی گھنٹہ'],
   [/^(\d+) h$/, '$1 گھنٹے'],

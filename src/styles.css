@@ -137,3 +137,9 @@ textarea.input { min-height: 96px; resize: vertical; }
 .tour-dots { display: flex; justify-content: center; gap: 6px; }
 .tour-dots i { width: 8px; height: 8px; border-radius: 4px; background: var(--line); }
 .tour-dots i.on { width: 22px; background: var(--blue); }
+
+/* reports */
+.report-chart { display: flex; align-items: flex-end; gap: 2px; height: 140px; overflow-x: auto; padding-bottom: 4px; }
+.report-chart .bar { height: 100%; display: flex; align-items: flex-end; flex: 0 0 auto; }
+.report-chart .bar i { display: block; width: 100%; background: var(--blue); border-radius: 3px 3px 0 0; }
+details > summary { cursor: pointer; min-height: 28px; }

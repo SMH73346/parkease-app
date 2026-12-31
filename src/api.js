@@ -24,7 +24,7 @@ export const token = () => store.get('pe_token');
 const CACHE_PATHS = ['/api/me', '/api/bookings', '/api/notifications'];
 export let offline = false;
 
-export async function api(path, { method = 'GET', body, timeout = 20000 } = {}) {
+export async function api(path, { method = 'GET', body, timeout = 20000, text = false } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   const headers = { 'Content-Type': 'application/json' };
@@ -41,6 +41,7 @@ export async function api(path, { method = 'GET', body, timeout = 20000 } = {}) 
   }
   clearTimeout(timer);
   offline = false;
+  if (text && res.ok) return res.text(); // file downloads (CSV reports)
   let data = {};
   try { data = await res.json(); } catch { /* empty or non-JSON reply */ }
   if (res.status === 401 && token()) { store.set('pe_token', null); onLoggedOut(data.error); }

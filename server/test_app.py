@@ -391,3 +391,39 @@ def test_bookings_now_scope(c):
     now = c.get("/api/bookings?scope=now", headers=drv).json["bookings"]
     assert now and all(b["status"] in ("confirmed", "active") for b in now)
     assert len(now) < len(c.get("/api/bookings", headers=drv).json["bookings"])
+
+
+def test_reports_scoped_by_role(c):
+    t = int(time.time() * 1000)
+    rng = f"from=0&to={t + 40 * 86_400_000}"
+    drv = c.get(f"/api/reports?{rng}", headers=login(c, "demo@parkease.pk")).json
+    assert drv["rows"] and all(r["userName"] == "Ayesha Khan" for r in drv["rows"])
+    assert drv["summary"]["passesSold"] == 1 and drv["options"] == {}
+    own = c.get(f"/api/reports?{rng}", headers=login(c, "owner@parkease.pk")).json
+    mine = {l["id"] for l in own["options"]["lots"]}
+    assert own["rows"] and all(r["lotId"] in mine for r in own["rows"]) and "lot-2" not in mine
+    one = c.get(f"/api/reports?{rng}&lot=lot-1", headers=login(c, "owner@parkease.pk")).json
+    assert one["rows"] and {r["lotId"] for r in one["rows"]} == {"lot-1"}
+    # an owner asking for someone else's lot gets nothing, not their data
+    assert c.get(f"/api/reports?{rng}&lot=lot-2", headers=login(c, "owner@parkease.pk")).json["rowCount"] == 0
+    adm = c.get(f"/api/reports?{rng}", headers=login(c, "admin@parkease.pk")).json
+    assert adm["rowCount"] > own["rowCount"] and "Peshawar" in adm["options"]["cities"]
+    psh = c.get(f"/api/reports?{rng}&city=Peshawar", headers=login(c, "admin@parkease.pk")).json
+    assert psh["rows"] and all(r["city"] == "Peshawar" for r in psh["rows"])
+    done = c.get(f"/api/reports?{rng}&status=completed&method=jazzcash", headers=login(c, "admin@parkease.pk")).json
+    assert all(r["status"] == "completed" and r["method"] == "jazzcash" for r in done["rows"])
+    assert sum(d["bookings"] for d in adm["perDay"]) == adm["rowCount"] == sum(l["bookings"] for l in adm["perLot"])
+    assert c.get("/api/reports?status=nope", headers=login(c, "admin@parkease.pk")).status_code == 400
+    assert c.get("/api/reports?from=abc", headers=login(c, "admin@parkease.pk")).status_code == 400
+
+
+def test_reports_staff_today_only_and_csv(c):
+    st = login(c, "gate@parkease.pk")
+    r = c.get("/api/reports?from=0", headers=st).json  # asks for all time, gets today
+    assert time.localtime(r["start"] / 1000)[:3] == time.localtime()[:3] and r["summary"]["passSales"] == 0
+    assert all(x["lotId"] in ("lot-1", "lot-3", "lot-4", "lot-6", "lot-9", "lot-esp32") for x in r["rows"])
+    csv = c.get(f"/api/reports?from=0&to={int(time.time() * 1000) + 40 * 86_400_000}&format=csv", headers=login(c, "owner@parkease.pk"))
+    assert csv.status_code == 200 and csv.mimetype == "text/csv" and "attachment" in csv.headers["Content-Disposition"]
+    lines = csv.get_data(as_text=True).lstrip("\ufeff").splitlines()
+    assert lines[0].startswith("Booking,Date") and len(lines) - 1 == c.get(f"/api/reports?from=0&to={int(time.time() * 1000) + 40 * 86_400_000}", headers=login(c, "owner@parkease.pk")).json["rowCount"]
+    assert c.get("/api/reports").status_code == 401
